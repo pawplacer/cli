@@ -76,6 +76,7 @@ pawplacer pets list [--status <status>] [--species <species>] [--search <text>]
 pawplacer pets get <pet-uuid>
 pawplacer pets create [--data <json> | --file <path> | --prompt]
 pawplacer pets update <pet-uuid-or-custom-id> [--data <json> | --file <path> | --prompt]
+                      [--expected-updated-at <timestamp>]
 pawplacer pets custom-fields
 ```
 
@@ -124,6 +125,22 @@ field:
 ```bash
 pawplacer pets update DOG-2026-001 --data '{"description":"","special_needs":[]}'
 ```
+
+### Don't overwrite newer edits
+
+Staff can edit a pet in PawPlacer while you're preparing an update. Pass the
+pet's `updated_at` from your last read, and the update is saved only if the pet
+hasn't changed since:
+
+```bash
+pawplacer pets update DOG-2026-001 --data '{"description":"New bio"}' \
+  --expected-updated-at 2026-11-28T21:28:11.123456+00:00
+```
+
+Copy `updated_at` exactly as `pawplacer pets get` prints it; the match is
+to the microsecond. If the pet changed, nothing is saved, the CLI prints the
+pet's current `updated_at`, and it exits with code 1. Read the pet again,
+reapply your change, and retry.
 
 ### Prompts
 

@@ -81,6 +81,10 @@ interface WriteCommandOptions extends PayloadOptions {
   idempotencyKey?: string | false;
 }
 
+interface PetUpdateCommandOptions extends WriteCommandOptions {
+  expectedUpdatedAt?: string;
+}
+
 export interface ActionContext {
   client: PawPlacerClient;
   command: Command;
@@ -452,10 +456,14 @@ export function createProgram(deps: ProgramDeps = {}): Command {
     pets
       .command("update")
       .description("Update a pet; empty strings and [] clear fields")
-      .argument("<id-or-custom-id>", "pet UUID or your custom_id"),
+      .argument("<id-or-custom-id>", "pet UUID or your custom_id")
+      .option(
+        "--expected-updated-at <timestamp>",
+        "the pet's updated_at from your last read; refuses the update if the pet changed since",
+      ),
   ).action(
     action(resolved, async ({ client, command }) => {
-      const options = command.opts<WriteCommandOptions>();
+      const options = command.opts<PetUpdateCommandOptions>();
       const payload = await readPayload(options, payloadDeps, () =>
         promptForPetUpdate(resolved.prompts, () =>
           client.pets.getCustomFields(),
@@ -466,7 +474,10 @@ export function createProgram(deps: ProgramDeps = {}): Command {
         value: await client.pets.update(
           command.args[0] ?? "",
           payload as never,
-          writeOptions(options),
+          {
+            ...writeOptions(options),
+            expectedUpdatedAt: optionalString(options.expectedUpdatedAt),
+          },
         ),
       };
     }),

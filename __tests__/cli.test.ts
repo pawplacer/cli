@@ -267,9 +267,66 @@ describe("writing pets", () => {
     expect(result.code).toBe(0);
     expect(stub.requests[0]?.body).toEqual({ description: "", breed: [] });
   });
+
+  it("sends --expected-updated-at as X-Expected-Updated-At", async () => {
+    routes({
+      "PATCH /api/pets/DOG-1": () => ({ body: makePet() }),
+    });
+
+    const result = await run(stub.url, [
+      "pets",
+      "update",
+      "DOG-1",
+      "--data",
+      '{"description":"New bio"}',
+      "--expected-updated-at",
+      "2026-11-28T21:28:11.123456+00:00",
+    ]);
+
+    expect(result.code).toBe(0);
+    expect(stub.requests[0]?.headers["x-expected-updated-at"]).toBe(
+      "2026-11-28T21:28:11.123456+00:00",
+    );
+  });
 });
 
 describe("errors", () => {
+  it("explains a stale update and shows the pet's current updated_at", async () => {
+    routes({
+      "PATCH /api/pets/DOG-1": () => ({
+        status: 412,
+        body: {
+          error:
+            "This pet changed after your integration read it. Fetch the pet again and reapply your edit.",
+          code: "stale_update",
+          hint: "Send the current_updated_at value as X-Expected-Updated-At after re-reading the pet.",
+          current_updated_at: "2026-11-28T21:30:00.654321+00:00",
+          request_id: "req-412",
+        },
+      }),
+    });
+
+    const result = await run(stub.url, [
+      "pets",
+      "update",
+      "DOG-1",
+      "--data",
+      '{"description":"New bio"}',
+      "--expected-updated-at",
+      "2026-11-28T21:28:11.123456+00:00",
+    ]);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("API error 412 [stale_update]");
+    expect(result.stderr).toContain(
+      "The pet's updated_at is now 2026-11-28T21:30:00.654321+00:00.",
+    );
+    expect(result.stderr).toContain("Hint: Nothing was saved.");
+    expect(result.stderr).not.toContain("X-Expected-Updated-At");
+    expect(result.stderr).toContain("Request ID: req-412");
+    expect(stub.requests).toHaveLength(1);
+  });
+
   it("shows the API's message, code, hint, and request ID", async () => {
     routes({
       "POST /api/pets": () => ({
