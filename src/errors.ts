@@ -3,6 +3,7 @@ import { CommanderError } from "commander";
 import {
   PawPlacerApiError,
   PawPlacerResponseValidationError,
+  PawPlacerStaleUpdateError,
 } from "pawplacer-sdk";
 
 export const EXIT_CODES = {
@@ -74,6 +75,17 @@ function formatDetails(details: unknown): string[] {
   return [`  - ${String(details)}`];
 }
 
+function formatStaleUpdate(error: PawPlacerStaleUpdateError): string[] {
+  return [
+    ...(error.currentUpdatedAt
+      ? [`The pet's updated_at is now ${error.currentUpdatedAt}.`]
+      : []),
+    chalk.gray(
+      "Hint: Nothing was saved. Run `pawplacer pets get <pet-uuid>` to see the current pet, then retry with --expected-updated-at set to its updated_at.",
+    ),
+  ];
+}
+
 function formatApiError(error: PawPlacerApiError): string {
   const hint =
     typeof error.apiError.hint === "string"
@@ -83,7 +95,9 @@ function formatApiError(error: PawPlacerApiError): string {
     `${chalk.red(`API error ${error.status}`)} ${chalk.yellow(`[${error.code}]`)} ${error.message}`,
     ...formatDetails(error.apiError.details ?? error.apiError.errors),
   ];
-  if (hint) {
+  if (error instanceof PawPlacerStaleUpdateError) {
+    lines.push(...formatStaleUpdate(error));
+  } else if (hint) {
     lines.push(chalk.gray(`Hint: ${hint}`));
   }
   if (error.requestId && error.requestId !== "unknown") {

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `pets update --expected-updated-at <timestamp>` saves the update only if the pet hasn't changed since you read it. If it has, nothing is saved and the CLI prints the pet's current `updated_at`. Requires `pawplacer-sdk` 2.1.0.
+
 ## [2.0.0] - 2026-11-25
 
 ### Added
