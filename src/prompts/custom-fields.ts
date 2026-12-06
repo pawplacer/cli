@@ -1,78 +1,6 @@
 import { humanize } from "../constants";
-import type { PromptAdapter } from "./adapter";
+import { type PromptAdapter, searchChoice } from "./adapter";
 
-const PET_COLUMN_FIELD_KEYS = new Set([
-  "adoption_fee",
-  "age",
-  "age_category",
-  "age_months",
-  "age_years",
-  "alternative_names",
-  "bad_with",
-  "breed",
-  "breeds",
-  "coat_length",
-  "color",
-  "colors",
-  "custom_id",
-  "custom_status_id",
-  "description",
-  "good_with",
-  "health",
-  "image_urls",
-  "intake_date",
-  "medical_conditions",
-  "microchip_id",
-  "name",
-  "outcome_date",
-  "photos",
-  "photos_videos",
-  "primary_veterinarian",
-  "primary_veterinarian_id",
-  "sex",
-  "show_public",
-  "size",
-  "spayed",
-  "spayed_neutered",
-  "special_needs",
-  "species",
-  "status",
-  "tag_ids",
-  "tags",
-  "temperaments",
-  "weight",
-]);
-const PET_COLUMN_FIELD_LABELS = new Set([
-  "adoption fee",
-  "age",
-  "alternative names",
-  "bad with",
-  "breed",
-  "coat length",
-  "color",
-  "custom id",
-  "description",
-  "good with",
-  "health",
-  "intake date",
-  "medical conditions",
-  "microchip id",
-  "name",
-  "outcome date",
-  "photos",
-  "photos/videos",
-  "primary veterinarian",
-  "sex",
-  "show public",
-  "size",
-  "spayed/neutered",
-  "special needs",
-  "species",
-  "status",
-  "tags",
-  "temperaments",
-  "weight",
-]);
 const PERSON_COLUMN_FIELD_KEYS = new Set([
   "address",
   "capacity",
@@ -96,7 +24,7 @@ const PERSON_COLUMN_FIELD_LABELS = new Set([
   "phone number",
   "status",
 ]);
-const CUSTOM_FIELDS_DONE = "__pawplacer_done__";
+const FIELDS_DONE = "__pawplacer_done__";
 
 export interface CustomFieldOption {
   label: string;
@@ -104,6 +32,7 @@ export interface CustomFieldOption {
 }
 
 export interface NormalizedCustomField {
+  internalOnly?: boolean;
   fieldKey: string;
   fieldType: string;
   fieldOrder?: number;
@@ -140,6 +69,14 @@ export function optionLabel(value: unknown): string {
 }
 
 function normalizeOption(option: unknown): CustomFieldOption | undefined {
+  if (typeof option === "string" && option.trimStart().startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(option);
+      if (isRecord(parsed)) return normalizeOption(parsed);
+    } catch {
+      return { label: option.trim(), value: option };
+    }
+  }
   if (isRecord(option)) {
     const value =
       option.value ??
@@ -166,7 +103,7 @@ function normalizeOption(option: unknown): CustomFieldOption | undefined {
   return label ? { label, value: option } : undefined;
 }
 
-function normalizeOptions(options: unknown): CustomFieldOption[] {
+export function normalizeOptions(options: unknown): CustomFieldOption[] {
   if (Array.isArray(options)) {
     return options.flatMap((option) => {
       const normalized = normalizeOption(option);
@@ -187,48 +124,6 @@ function normalizeOptions(options: unknown): CustomFieldOption[] {
   }
 
   return [];
-}
-
-export function findCustomFieldOptions(
-  fields: unknown,
-  labels: string[],
-): CustomFieldOption[] {
-  const labelSet = new Set(labels.map(normalizeToken));
-  const rawFields = Array.isArray(fields)
-    ? fields
-    : isRecord(fields) && Array.isArray(fields.custom_fields)
-      ? fields.custom_fields
-      : [];
-
-  for (const field of rawFields) {
-    if (!isRecord(field)) {
-      continue;
-    }
-    const label = optionLabel(field.label);
-    if (label && labelSet.has(normalizeToken(label))) {
-      return normalizeOptions(field.options);
-    }
-  }
-
-  return [];
-}
-
-export function isPetColumnField(
-  fieldKey: string,
-  label: string,
-  syncToColumn?: string,
-): boolean {
-  const normalizedKey = normalizeToken(fieldKey).replace(/\s+/g, "_");
-  const normalizedLabel = normalizeToken(label);
-  const normalizedColumn = syncToColumn
-    ? normalizeToken(syncToColumn).replace(/\s+/g, "_")
-    : undefined;
-  return (
-    PET_COLUMN_FIELD_KEYS.has(normalizedKey) ||
-    (normalizedColumn !== undefined &&
-      PET_COLUMN_FIELD_KEYS.has(normalizedColumn)) ||
-    PET_COLUMN_FIELD_LABELS.has(normalizedLabel)
-  );
 }
 
 export function isPersonColumnField(
@@ -256,6 +151,7 @@ export function normalizeCustomFields(
     label: string,
     syncToColumn?: string,
   ) => boolean,
+  { includeInternal = false } = {},
 ): NormalizedCustomField[] {
   const rawFields = Array.isArray(fields)
     ? fields
@@ -268,7 +164,7 @@ export function normalizeCustomFields(
       if (
         !isRecord(field) ||
         field.hidden === true ||
-        field.internal_only === true
+        (!includeInternal && field.internal_only === true)
       ) {
         return [];
       }
@@ -304,6 +200,7 @@ export function normalizeCustomFields(
           fieldKey,
           fieldType,
           fieldOrder,
+          internalOnly: field.internal_only === true,
           helpText,
           label,
           options: normalizeOptions(field.options),
@@ -326,7 +223,7 @@ export function normalizeCustomFields(
 function formatCustomFieldName(field: NormalizedCustomField): string {
   const prefix = field.section ? `${field.section}: ` : "";
   const suffix = field.required ? " (required)" : "";
-  return `${prefix}${field.label}${suffix}`;
+  return `${prefix}${field.label}${field.internalOnly ? " (Internal only)" : ""}${suffix}`;
 }
 
 function formatCustomFieldDescription(
@@ -420,69 +317,71 @@ async function promptForCustomFieldValue(
   });
 }
 
+export interface FieldChoice {
+  name: string;
+  value: string;
+  description?: string;
+  ask: () => Promise<void>;
+}
+
+export async function promptForFields(
+  prompts: PromptAdapter,
+  fields: FieldChoice[],
+  message: string,
+): Promise<void> {
+  const remaining = new Map(fields.map((field) => [field.value, field]));
+  while (remaining.size) {
+    const key = await searchChoice(prompts, {
+      message,
+      choices: [
+        ...[...remaining.values()].map(({ name, value, description }) => ({
+          name,
+          value,
+          description,
+        })),
+        { name: "Done", value: FIELDS_DONE },
+      ],
+      default: FIELDS_DONE,
+      pageSize: 12,
+    });
+    const field = remaining.get(key);
+    if (!field) return;
+    await field.ask();
+    remaining.delete(key);
+  }
+}
+
+export function customFieldChoice(
+  prompts: PromptAdapter,
+  field: NormalizedCustomField,
+  answers: Record<string, unknown>,
+): FieldChoice {
+  return {
+    name: formatCustomFieldName(field),
+    value: `custom:${field.fieldKey}`,
+    description: formatCustomFieldDescription(field),
+    ask: async () => {
+      const answer = await promptForCustomFieldValue(prompts, field);
+      const value = typeof answer === "string" ? answer.trim() : answer;
+      const hasAnswer = Array.isArray(value)
+        ? value.length > 0
+        : value !== undefined && value !== null && value !== "";
+      if (field.required || hasAnswer) answers[field.fieldKey] = value;
+    },
+  };
+}
+
 export async function promptForCustomFieldsPayload(
   prompts: PromptAdapter,
   fields: NormalizedCustomField[],
 ): Promise<Record<string, unknown>> {
-  if (!fields.length) {
-    return {};
+  const answers: Record<string, unknown> = {};
+  const optional: FieldChoice[] = [];
+  for (const field of fields) {
+    const choice = customFieldChoice(prompts, field, answers);
+    if (field.required) await choice.ask();
+    else optional.push(choice);
   }
-
-  const requiredFields = fields.filter((field) => field.required);
-  const optionalFields = fields.filter((field) => !field.required);
-  const customFieldData: Record<string, unknown> = {};
-
-  for (const field of requiredFields) {
-    const value = await promptForCustomFieldValue(prompts, field);
-    if (
-      field.required ||
-      (Array.isArray(value) && value.length > 0) ||
-      (typeof value === "string" && value.trim()) ||
-      (typeof value !== "string" && value !== undefined && value !== null)
-    ) {
-      customFieldData[field.fieldKey] =
-        typeof value === "string" ? value.trim() : value;
-    }
-  }
-
-  const remainingOptionalFields = [...optionalFields];
-  while (remainingOptionalFields.length) {
-    const selectedFieldKey = await prompts.select({
-      message: "Add custom field",
-      choices: [
-        ...remainingOptionalFields.map((field) => ({
-          name: formatCustomFieldName(field),
-          value: field.fieldKey,
-          description: formatCustomFieldDescription(field),
-        })),
-        { name: "Done adding custom fields", value: CUSTOM_FIELDS_DONE },
-      ],
-      pageSize: 12,
-    });
-
-    if (selectedFieldKey === CUSTOM_FIELDS_DONE) {
-      break;
-    }
-
-    const selectedIndex = remainingOptionalFields.findIndex(
-      (field) => field.fieldKey === selectedFieldKey,
-    );
-    const field = remainingOptionalFields[selectedIndex];
-    if (!field) {
-      break;
-    }
-
-    remainingOptionalFields.splice(selectedIndex, 1);
-    const value = await promptForCustomFieldValue(prompts, field);
-    if (
-      (Array.isArray(value) && value.length > 0) ||
-      (typeof value === "string" && value.trim()) ||
-      (typeof value !== "string" && value !== undefined && value !== null)
-    ) {
-      customFieldData[field.fieldKey] =
-        typeof value === "string" ? value.trim() : value;
-    }
-  }
-
-  return customFieldData;
+  await promptForFields(prompts, optional, "Add a field");
+  return answers;
 }

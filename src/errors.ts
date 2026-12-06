@@ -35,7 +35,7 @@ function isPromptCancel(error: unknown): boolean {
   return error instanceof Error && error.name === "ExitPromptError";
 }
 
-function isNetworkError(error: unknown): error is Error {
+export function isNetworkError(error: unknown): error is Error {
   return (
     error instanceof Error &&
     (error.name === "TimeoutError" ||
@@ -99,6 +99,9 @@ function formatApiError(error: PawPlacerApiError): string {
     lines.push(...formatStaleUpdate(error));
   } else if (hint) {
     lines.push(chalk.gray(`Hint: ${hint}`));
+  }
+  if (error.retryAfterMs !== undefined) {
+    lines.push(`Retry after ${Math.ceil(error.retryAfterMs / 1000)} seconds.`);
   }
   if (error.requestId && error.requestId !== "unknown") {
     lines.push(chalk.gray(`Request ID: ${error.requestId}`));

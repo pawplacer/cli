@@ -22,20 +22,22 @@ export PAWPLACER_API_KEY="ppk_live_..."
 pawplacer doctor
 ```
 
-`doctor` checks the key and connection, and shows the API version, your rate
-limit, and whether the workspace still has sample data. You can also pass
-`--api-key`, and in a terminal with no key set the CLI asks for one.
+`doctor` checks the key and connection. It shows the server API contract
+version, the installed CLI and SDK versions, the pets list rate limit, and
+separate timings for the pets list and pet form. In a terminal the CLI asks
+for a key if you have not set `PAWPLACER_API_KEY`. You can also pass `--api-key`.
 
-Read-only keys can run every read command. Create and update commands need a
-**Write + read** key. Don't commit keys; keep them in your shell's secret
-manager or your CI's secrets.
+Use **Read only** for standard lookups and **Write + read** for create and
+update commands. A lookup with `--include-internal` also needs the **Read
+internal pet fields** permission. Keep keys in your shell's secret manager or
+your CI's secrets.
 
 ## Quick start
 
 ```bash
 pawplacer guide
 pawplacer pets list --status available --species dog
-pawplacer pets get <pet-uuid>
+pawplacer pets get <pet-uuid> [--include-internal]
 pawplacer pets update DOG-2026-001 --data '{"description":"Updated bio"}'
 pawplacer people list --type adopter --search "Jane"
 pawplacer adoption-fees
@@ -44,7 +46,10 @@ pawplacer contracts --type adopter
 
 ## Output
 
-In a terminal, lists print as tables and single records as labeled fields.
+In a terminal, lists print as tables and record lookups show labeled fields.
+Pet creation starts with the name and uses the workspace’s supported species,
+active statuses, and form fields. After saving, the CLI shows a short receipt
+and a profile link.
 When output is piped, or with `--json`, every command prints JSON, so scripts
 and `jq` keep working:
 
@@ -73,11 +78,11 @@ Danger Zone** before you sync anything to a live website.
 ```bash
 pawplacer pets list [--status <status>] [--species <species>] [--search <text>]
                     [--since <date>] [--limit <1-100>] [--offset <n>] [--all]
-pawplacer pets get <pet-uuid>
+pawplacer pets get <pet-uuid> [--include-internal]
 pawplacer pets create [--data <json> | --file <path> | --prompt]
 pawplacer pets update <pet-uuid-or-custom-id> [--data <json> | --file <path> | --prompt]
                       [--expected-updated-at <timestamp>]
-pawplacer pets custom-fields
+pawplacer pets fields
 ```
 
 Species: `dog`, `cat`, `rabbit`, `horse`, `small_furry`, `bird`, `barnyard`,
@@ -91,7 +96,7 @@ pawplacer people list --type <type> [--status <status>] [--search <text>]
                       [--since <date>] [--limit <1-100>] [--offset <n>] [--all]
 pawplacer people get <person-uuid> --type <type>
 pawplacer people create [--data <json> | --file <path> | --prompt]
-pawplacer people custom-fields --type <type>
+pawplacer people fields --type <type>
 ```
 
 Types: `adopter`, `foster`, `surrender`, `volunteer`. Statuses: `pending`,
@@ -104,6 +109,7 @@ pawplacer adoption-fees
 pawplacer contracts --type <adopter|foster|surrender|volunteer>
 pawplacer doctor
 pawplacer guide
+pawplacer guide --demo
 ```
 
 ## Creating and updating
@@ -126,6 +132,33 @@ field:
 pawplacer pets update DOG-2026-001 --data '{"description":"","special_needs":[]}'
 ```
 
+Preview an input file without saving it or using an API key. Export formats are
+`json`, `curl`, and `typescript`.
+
+```bash
+pawplacer pets create --file pet.json --dry-run --format typescript
+```
+
+Use `pawplacer guide --demo` to practice without connecting to a workspace.
+For a live record, run `pawplacer pets create`.
+
+1. Enter the pet's name and basic information. The workspace form loads in the background.
+   Choose a status by its workspace label. Interactive create needs the server to provide active pet statuses.
+2. Answer required workspace fields. Search the visible fields on the form under **Add a field**, then choose **Done**.
+3. Review the draft. Choose **Edit fields**, export it, or choose **Save pet**.
+
+New pets start private in the wizard and with JSON or file input. Choose
+**Show publicly** in the picker or send `"show_public": true` to enable
+public visibility.
+
+The save receipt shows the pet name, workspace, where it appears in Pets,
+visibility, and a profile link. Use `--json` for the saved API response.
+
+The wizard labels staff fields **Internal only**. Draft exports can include
+the values you entered. Keep them within your staff workflow. To read back
+internal answers with a permitted key, run
+`pawplacer pets get <pet-uuid> --include-internal`.
+
 ### Don't overwrite newer edits
 
 Staff can edit a pet in PawPlacer while you're preparing an update. Pass the
@@ -144,11 +177,9 @@ reapply your change, and retry.
 
 ### Prompts
 
-`pets create`, `pets update`, and `people create` can build the payload from
-prompts. Pet prompts cover every species and field, and accept any status your
-account uses. They also include your custom fields, in the order and sections
-you set up in PawPlacer. In `pets update`, leaving a text or list answer blank
-clears that field.
+`pets update` and `people create` also accept interactive input. Pet prompts use
+the workspace's statuses and field definitions. In `pets update`, leaving a
+standard text or list answer blank clears that field.
 
 `people create` asks volunteers for skills, interests, preferred roles, and
 languages. For adopter and foster applications, it shows the contract, then
@@ -170,7 +201,7 @@ sends no key and turns off write retries.
 
 ## Examples
 
-Use `pawplacer pets custom-fields` and `pawplacer people custom-fields --type <type>`
+Use `pawplacer pets fields` and `pawplacer people fields --type <type>`
 to see your own `custom_field_data` keys. The keys below are examples.
 
 Pet with common optional fields (`pet.json`):
@@ -236,7 +267,11 @@ Adopter application. Show the applicant the contract from
 pawplacer people create --data '{"type":"adopter","name":"Jane Smith","email":"jane@example.com","status":"pending","application":{"pet_ids":["<pet-uuid>"],"terms_accepted":true}}'
 ```
 
-Surrender with a new pet to create and link (`surrender.json`):
+Interactive applications use the workspace's pet limit and terms setting.
+When editing a pet interactively, PawPlacer loads its assigned form and checks
+that the record has stayed current while you edit it.
+
+This surrender saves a new pet and links it in one transaction (`surrender.json`).
 
 ```json
 {
@@ -270,7 +305,7 @@ pawplacer people create --file surrender.json --idempotency-key "surrender:sam-2
 ```
 --api-key <key>   API key (default: PAWPLACER_API_KEY)
 --api-url <url>   API URL (default: PAWPLACER_API_URL or https://pawplacer.com)
---timeout <ms>    per-request timeout
+--timeout <ms>    request budget, including retries
 --json            print JSON (the default when output is piped)
 --compact         print compact JSON
 --quiet           hide notices on stderr

@@ -58,22 +58,6 @@ export const PET_HEALTH = [
   { name: "Great", value: "great" },
 ] as const satisfies readonly Choice<PetHealthStatus>[];
 
-export const DEFAULT_PET_STATUSES = [
-  "available",
-  "intake",
-  "stray",
-  "fostered",
-  "hold",
-  "medicalTreatment",
-  "adopted",
-  "transferred",
-  "returnedToOwner",
-  "deceased",
-  "euthanized",
-  "archived",
-  "other",
-] as const;
-
 export const PET_COMPATIBILITIES = [
   "activeLifestyle",
   "cats",
