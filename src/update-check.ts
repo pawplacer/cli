@@ -9,7 +9,6 @@ import packageJson from "../package.json";
 
 export interface UpdateCheckDeps {
   cacheDir?: string;
-  cacheTtlMs?: number;
   currentVersion?: string;
   env?: NodeJS.ProcessEnv;
   fetch?: typeof fetch;
@@ -17,7 +16,6 @@ export interface UpdateCheckDeps {
   now?: () => number;
   readFile?: typeof readFile;
   stderrIsTTY?: boolean;
-  timeoutMs?: number;
   writeFile?: typeof writeFile;
 }
 
@@ -29,8 +27,8 @@ interface UpdateCache {
 
 const LATEST_URL = "https://registry.npmjs.org/pawplacer-cli/latest";
 const UPDATE_COMMAND = "npm install -g pawplacer-cli@latest";
-const DEFAULT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_TIMEOUT_MS = 1000;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const TIMEOUT_MS = 1000;
 const CACHE_SCHEMA_VERSION = 3;
 
 function parseVersion(version: string): number[] | undefined {
@@ -84,11 +82,10 @@ function parseCache(contents: string): UpdateCache | undefined {
 
 async function fetchLatestVersion(
   fetchImpl: typeof fetch,
-  timeoutMs: number,
 ): Promise<string | undefined> {
   const response = await fetchImpl(LATEST_URL, {
     headers: { accept: "application/vnd.npm.install-v1+json" },
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!response.ok) {
     return undefined;
@@ -97,7 +94,7 @@ async function fetchLatestVersion(
   return typeof body?.version === "string" ? body.version : undefined;
 }
 
-export function formatUpdateNotice(current: string, latest: string): string {
+function formatUpdateNotice(current: string, latest: string): string {
   const rows = [
     { raw: "Update available", styled: chalk.bold("Update available") },
     {
@@ -130,18 +127,12 @@ async function latestVersion(deps: UpdateCheckDeps, env: NodeJS.ProcessEnv) {
         .then(parseCache)
         .catch(() => undefined)
     : undefined;
-  if (
-    cached &&
-    now() - cached.checkedAt < (deps.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS)
-  ) {
+  if (cached && now() - cached.checkedAt < CACHE_TTL_MS) {
     return cached.latestVersion;
   }
 
   const fetchImpl = deps.fetch ?? globalThis.fetch;
-  const fetched = await fetchLatestVersion(
-    fetchImpl,
-    deps.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-  ).catch(() => undefined);
+  const fetched = await fetchLatestVersion(fetchImpl).catch(() => undefined);
   if (fetched && cacheDir && cachePath) {
     await (deps.mkdir ?? mkdir)(cacheDir, { recursive: true })
       .then(() =>
@@ -168,13 +159,9 @@ export async function startUpdateCheck(
   if (isTruthy(env.PAWPLACER_NO_UPDATE_CHECK) || env.CI || !stderrIsTTY) {
     return undefined;
   }
-  try {
-    const latest = await latestVersion(deps, env);
-    const current = deps.currentVersion ?? packageJson.version;
-    return latest && compareVersions(latest, current) > 0
-      ? formatUpdateNotice(current, latest)
-      : undefined;
-  } catch {
-    return undefined;
-  }
+  const latest = await latestVersion(deps, env);
+  const current = deps.currentVersion ?? packageJson.version;
+  return latest && compareVersions(latest, current) > 0
+    ? formatUpdateNotice(current, latest)
+    : undefined;
 }

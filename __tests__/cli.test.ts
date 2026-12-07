@@ -10,6 +10,7 @@ import {
   page,
   petForm,
   petJson,
+  type PromptConfig,
   type RecordedRequest,
   run,
   type StubResponse,
@@ -121,13 +122,16 @@ describe("reading pets", () => {
       "lizard",
     ]);
     expect(species.code).toBe(2);
-    expect(species.stderr).toContain("--species must be one of: dog, cat");
+    expect(species.stderr).toContain("Allowed choices are dog, cat");
+
+    const blankSpecies = await run(stub.url, ["pets", "list", "--species", ""]);
+    expect(blankSpecies.code).toBe(2);
 
     const limit = await run(stub.url, ["pets", "list", "--limit", "500"]);
     expect(limit.stderr).toContain("--limit must be a whole number, 1-100.");
 
     const since = await run(stub.url, ["pets", "list", "--since", "yesterday"]);
-    expect(since.stderr).toContain("--since must be an ISO date");
+    expect(since.stderr).toContain("--since must be a date like 2026-11-01");
 
     const allOffset = await run(stub.url, [
       "pets",
@@ -165,9 +169,29 @@ describe("reading pets", () => {
   });
 
   it("shows one pet as readable fields in a terminal", async () => {
+    const kennelKey = "5ff64d21-3b9a-46d4-95ef-4a4a9c77b461";
     routes({
       [`GET /api/pets/${PET_ID}`]: () => ({
-        body: makePet({ custom_field_data: { kennel: "A12" } }),
+        body: makePet({
+          custom_field_data: { [kennelKey]: "A12", retired_key: "Old" },
+        }),
+      }),
+      "GET /api/pets/custom-fields": () => ({
+        body: petForm({
+          record: {
+            id: PET_ID,
+            species: "dog",
+            updated_at: "2026-01-01T00:00:00.000Z",
+          },
+          custom_fields: [
+            {
+              field_key: kennelKey,
+              label: "Kennel",
+              field_type: "text",
+              required: false,
+            },
+          ],
+        }),
       }),
     });
 
@@ -177,6 +201,15 @@ describe("reading pets", () => {
     expect(result.stdout).toMatch(/^Max\n/);
     expect(result.stdout).toMatch(/Species\s+Dog/);
     expect(result.stdout).toMatch(/Kennel\s+A12/);
+    expect(result.stdout).toMatch(/retired_key\s+Old/);
+    expect(stub.requests[1]?.query.get("pet")).toBe(PET_ID);
+
+    const piped = await run(stub.url, ["pets", "get", PET_ID]);
+    expect(piped.json().custom_field_data).toEqual({
+      [kennelKey]: "A12",
+      retired_key: "Old",
+    });
+    expect(stub.requests).toHaveLength(3);
   });
 
   it("warns on stderr when the workspace has sample data", async () => {
@@ -783,7 +816,6 @@ describe("prompts", () => {
       Species: "small_furry",
       "Age category": "young",
       Sex: "female",
-      Size: "small",
       Colors: "Brown, White",
       "Intake date": "2026-11-20",
       "Care: Favorite toy": "Tennis ball",
@@ -817,12 +849,13 @@ describe("prompts", () => {
     expect(result.code).toBe(0);
     expect(searches).toEqual([]);
     expect(asked).not.toContain("checkbox:Optional details");
+    expect(asked).not.toContain("select:Size");
+    expect(asked).not.toContain("confirm:Show publicly?");
     expect(stub.requests.at(-1)?.body).toEqual({
       name: "Biscuit",
       species: "small_furry",
       age_category: "young",
       sex: "female",
-      size: "small",
       status: available.id,
       color: ["Brown", "White"],
       intake_date: "2026-11-20",
@@ -1011,23 +1044,27 @@ describe("prompts", () => {
     expect(result.code).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain(
-      "Pet is missing required fields: species, age_category, sex, size, status",
+      "Pet is missing required fields: species, age_category, sex, status",
     );
     expect(stub.requests).toHaveLength(0);
   });
 
   it("shows a rehearsal without an API key, edits the preview and exports TypeScript", async () => {
-    const reviewChoices = ["edit", "edit", "typescript"];
+    const reviewChoices = ["edit", "edit", "edit", "typescript"];
     const editKeys = [
       "__pawplacer_done__",
       "description",
       "__pawplacer_done__",
+      "description",
+      "__pawplacer_done__",
     ];
-    const { prompts } = scriptedPrompts({
+    const { asked, prompts } = scriptedPrompts({
       "Pet name": "Biscuit",
       "Review pet": () => reviewChoices.shift(),
       "Fields to update": () => editKeys.shift(),
       "Description (leave blank to clear)": "Loves walks",
+      "Description (Backspace then Enter to clear)": (config: PromptConfig) =>
+        config.default,
     });
 
     const result = await run(stub.url, ["guide", "--demo"], {
@@ -1037,8 +1074,13 @@ describe("prompts", () => {
     });
 
     expect(result.code).toBe(0);
+    expect(asked).toContain(
+      "input:Description (Backspace then Enter to clear)",
+    );
     expect(result.stdout).toContain("pawplacer.pets.create(");
     expect(result.stdout).toContain('"description": "Loves walks"');
+    expect(result.stdout).toContain('"status": "intake"');
+    expect(result.stderr).toContain("Workspace: PawPlacer practice workspace");
     expect(stub.requests).toHaveLength(0);
   });
 
@@ -1113,11 +1155,12 @@ describe("prompts", () => {
       const options = { signal: new AbortController().signal };
       const choices = await source(undefined, options);
       if (message === "Status") {
+        const status = { ...available, label: "Ready for Adoption" };
         expect(choices).toEqual([
-          { name: "Ready for Adoption", value: available.id },
+          { name: "Ready for Adoption", value: status },
         ]);
         expect(await source("stray", options)).toEqual([]);
-        return available.id as never;
+        return status as never;
       }
       const done = choices.find(
         (choice) =>
@@ -1159,7 +1202,7 @@ describe("prompts", () => {
     expect(stub.requests.map((request) => request.method)).toEqual(["GET"]);
   });
 
-  it("uses the assigned form and record revision, and clears a blank text answer", async () => {
+  it("uses the assigned form and record revision, and clears a cleared text answer", async () => {
     const updatedAt = "2026-11-01T03:04:05.123456+00:00";
     routes({
       "GET /api/pets/custom-fields": () => ({
@@ -1172,13 +1215,19 @@ describe("prompts", () => {
           ],
         }),
       }),
+      [`GET /api/pets/${PET_ID}`]: () => ({ body: makePet() }),
       [`PATCH /api/pets/${PET_ID}`]: () => ({ body: makePet() }),
     });
     const editKeys = ["description", "breed", "__pawplacer_done__"];
     const { prompts } = scriptedPrompts({
       "Fields to update": () => editKeys.shift(),
-      "Description (leave blank to clear)": "",
-      "Breeds, comma-separated (leave blank to clear)": "Beagle",
+      "Description (Backspace then Enter to clear)": (config: {
+        default?: unknown;
+      }) => {
+        expect(config.default).toBe("Friendly dog");
+        return "";
+      },
+      "Breeds, comma-separated (Backspace then Enter to clear)": "Beagle",
     });
 
     const result = await run(stub.url, ["pets", "update", "DOG-04"], {
@@ -1229,7 +1278,16 @@ describe("prompts", () => {
       "GET /api/people/custom-fields": () => ({
         body: {
           type: "adopter",
-          custom_fields: [],
+          custom_fields: [
+            {
+              field_key: "tags-key",
+              label: "Tags",
+              field_type: "tags",
+              required: false,
+              sync_to_column: "tag_ids",
+              options: ["vip"],
+            },
+          ],
           application: {
             template_id: PET_ID,
             terms_required: true,
@@ -1244,7 +1302,7 @@ describe("prompts", () => {
       }),
       "POST /api/people": () => ({ body: makePerson() }),
     });
-    const { prompts } = scriptedPrompts({
+    const { asked, prompts } = scriptedPrompts({
       "Person type": "adopter",
       Name: "Jane",
       "Submit this person as an application": true,
@@ -1258,6 +1316,11 @@ describe("prompts", () => {
     });
 
     expect(result.stderr).toContain("Adopter terms");
+    expect(
+      asked.findIndex((prompt) => prompt.includes("Did the applicant accept")),
+    ).toBeLessThan(asked.indexOf("input:PawPlacer pet ID"));
+    expect(asked).not.toContain("select:Add a field");
+    expect(stub.requests.at(-1)?.body).not.toHaveProperty("tags");
     expect(stub.requests.at(-1)?.body).toMatchObject({
       status: "pending",
       application: {
@@ -1403,5 +1466,686 @@ describe("prompts", () => {
 
     const prompt = await run(stub.url, ["pets", "create", "--prompt"]);
     expect(prompt.stderr).toContain("--prompt needs an interactive terminal.");
+  });
+});
+
+describe("2.3.1 pet prompts", () => {
+  const available = {
+    id: "550e8400-e29b-41d4-a716-446655440040",
+    name: "available",
+    label: "Available",
+    care_state: "in_care",
+  };
+  const standardField = (
+    column: string,
+    label: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    field_key: column,
+    label,
+    field_type: "text",
+    required: false,
+    sync_to_column: column,
+    ...extra,
+  });
+  const names = (config: PromptConfig) =>
+    (config.choices ?? []).map((choice) => choice.name);
+
+  it("asks the form's required fields up front and offers the rest, including tags", async () => {
+    routes({
+      "GET /api/pets/custom-fields": () => ({
+        body: petForm({
+          statuses: [available],
+          supported_species: ["dog"],
+          custom_fields: [
+            standardField("custom_status_id", "Status", {
+              field_type: "pet_status",
+              required: true,
+            }),
+            standardField("alternative_names", "Alternative Names"),
+            standardField("hold_until", "Hold Until", { field_type: "date" }),
+            standardField("tag_ids", "Tags", {
+              field_type: "tags",
+              options: ["Senior", "Bonded"],
+            }),
+            standardField("size", "Size", { field_type: "select" }),
+            standardField("breed", "Breed", {
+              field_type: "species_dependent_select",
+              required: true,
+              options_by_species: { dog: ["Beagle", "Labrador Retriever"] },
+            }),
+            standardField("description", "About", { required: true }),
+            {
+              field_key: "kennel",
+              label: "Kennel",
+              field_type: "select",
+              required: true,
+              options: ["A1", "B2"],
+            },
+            {
+              field_key: "waiver",
+              label: "Waiver signed",
+              field_type: "agreement",
+              required: true,
+            },
+          ],
+        }),
+      }),
+      "POST /api/pets": () => ({ body: makePet() }),
+    });
+    const waivers = [false, true];
+    const picks = ["tags", "alternative_names", "__pawplacer_done__"];
+    let offered: unknown[] = [];
+    const { asked, prompts } = scriptedPrompts({
+      "Pet name": "Biscuit",
+      "Age category": "young",
+      Sex: "female",
+      Breed: ["Beagle"],
+      Description: "Calm",
+      Kennel: "B2",
+      "Waiver signed": () => waivers.shift(),
+      "Add a field": (config: PromptConfig) => {
+        if (!offered.length) offered = names(config);
+        return picks.shift();
+      },
+      Tags: (config: PromptConfig) => {
+        expect(config.choices).toEqual([
+          { name: "Senior", value: "Senior" },
+          { name: "Bonded", value: "Bonded" },
+        ]);
+        return ["Bonded"];
+      },
+      "Alternative names": "Biscuit Jr",
+      "Review pet": "save",
+    });
+
+    const result = await run(stub.url, ["pets", "create"], {
+      interactive: true,
+      prompts,
+    });
+
+    expect(result.code).toBe(0);
+    expect(asked).toEqual([
+      "input:Pet name",
+      "select:Age category",
+      "select:Sex",
+      "select:Status",
+      "checkbox:Breed",
+      "input:Description",
+      "select:Kennel (required)",
+      "confirm:Waiver signed (required)",
+      "confirm:Waiver signed (required)",
+      "select:Add a field",
+      "checkbox:Tags",
+      "select:Add a field",
+      "input:Alternative names",
+      "select:Add a field",
+      "select:Review pet",
+    ]);
+    for (const name of ["Size", "Show publicly", "Alternative Names", "Tags"]) {
+      expect(offered).toContain(name);
+    }
+    for (const name of ["Hold Until", "Breed", "About", "Status"]) {
+      expect(offered).not.toContain(name);
+    }
+    expect(stub.requests.at(-1)?.body).toEqual({
+      name: "Biscuit",
+      species: "dog",
+      age_category: "young",
+      sex: "female",
+      status: available.id,
+      breed: ["Beagle"],
+      description: "Calm",
+      show_public: false,
+      tags: ["Bonded"],
+      alternative_names: "Biscuit Jr",
+      custom_field_data: { kennel: "B2", waiver: true },
+    });
+    expect(result.stderr).toContain("Workspace: Demo Rescue");
+    expect(result.stderr).toMatch(/Species\s+Dog\n/);
+    expect(result.stderr).toMatch(/Age category\s+Young\n/);
+    expect(result.stderr).toMatch(/Status\s+Available\n/);
+  });
+
+  it("exports status names from the live wizard and honours --format on an interactive dry run", async () => {
+    routes({
+      "GET /api/pets/custom-fields": () => ({
+        body: petForm({ statuses: [available], supported_species: ["dog"] }),
+      }),
+      "POST /api/pets": () => ({ body: makePet() }),
+    });
+    const reviews = ["json", "save"];
+    const live = scriptedPrompts({
+      "Pet name": "Biscuit",
+      "Review pet": () => reviews.shift(),
+    });
+
+    const saved = await run(stub.url, ["pets", "create"], {
+      interactive: true,
+      prompts: live.prompts,
+    });
+
+    expect(saved.code).toBe(0);
+    expect(saved.stderr).toContain('"status": "available"');
+    expect(stub.requests.at(-1)?.body).toMatchObject({ status: available.id });
+
+    let reviewChoices: unknown[] = [];
+    const preview = scriptedPrompts({
+      "Pet name": "Biscuit",
+      "Review pet": (config: PromptConfig) => {
+        reviewChoices = (config.choices ?? []).map(({ value }) => value);
+        return "curl";
+      },
+    });
+    const dryRun = await run(
+      stub.url,
+      ["pets", "create", "--dry-run", "--format", "curl"],
+      { interactive: true, prompts: preview.prompts },
+    );
+
+    expect(dryRun.code).toBe(0);
+    expect(reviewChoices).toEqual(["edit", "curl", "cancel"]);
+    expect(dryRun.stdout).toContain("curl --fail-with-body");
+    expect(dryRun.stdout).toContain('"status": "available"');
+  });
+
+  it("always offers core fields on update, prefills answers, keeps required fields, and clears the fee", async () => {
+    const updatedAt = "2026-11-01T03:04:05.123456+00:00";
+    routes({
+      "GET /api/pets/custom-fields": () => ({
+        body: petForm({
+          statuses: [available],
+          record: { id: PET_ID, species: "dog", updated_at: updatedAt },
+          custom_fields: [
+            standardField("description", "Description", { required: true }),
+            standardField("adoption_fee", "Adoption Fee"),
+          ],
+        }),
+      }),
+      [`GET /api/pets/${PET_ID}`]: () => ({
+        body: makePet({ name: "Mapel", show_public: true }),
+      }),
+      [`PATCH /api/pets/${PET_ID}`]: () => ({ body: makePet() }),
+    });
+    const keys = [
+      "name",
+      "species",
+      "description",
+      "adoption_fee",
+      "show_public",
+      "__pawplacer_done__",
+    ];
+    let offered: unknown[] = [];
+    const defaults: Record<string, unknown> = {};
+    const remember =
+      (key: string, answer: unknown) => (config: PromptConfig) => {
+        defaults[key] = config.default;
+        return answer;
+      };
+    const { asked, prompts } = scriptedPrompts({
+      "Fields to update": (config: PromptConfig) => {
+        if (!offered.length) offered = names(config);
+        return keys.shift();
+      },
+      "Pet name": remember("name", "Maple"),
+      Description: remember("description", ""),
+      "Adoption fee": remember("adoption_fee", undefined),
+    });
+
+    const result = await run(stub.url, ["pets", "update", "DOG-04"], {
+      interactive: true,
+      prompts,
+    });
+
+    expect(result.code).toBe(0);
+    expect(offered).toEqual(
+      expect.arrayContaining([
+        "Pet name",
+        "Species",
+        "Age category",
+        "Sex",
+        "Size",
+        "Status",
+        "Make private",
+      ]),
+    );
+    expect(defaults).toEqual({
+      name: "Mapel",
+      description: "Friendly dog",
+      adoption_fee: 250,
+    });
+    expect(asked).toContain("input:Description");
+    expect(asked).toContain(
+      "number:Adoption fee (Backspace then Enter to clear)",
+    );
+    expect(asked).not.toContain("confirm:Show publicly?");
+    expect(stub.requests.at(-1)?.headers["x-expected-updated-at"]).toBe(
+      updatedAt,
+    );
+    expect(stub.requests.at(-1)?.body).toEqual({
+      name: "Maple",
+      adoption_fee: "",
+      show_public: false,
+    });
+  });
+
+  it("offers Hold until once the status is a hold, and replaces tags", async () => {
+    const hold = {
+      id: "550e8400-e29b-41d4-a716-446655440041",
+      name: "hold",
+      label: "On hold",
+      care_state: "in_care",
+    };
+    routes({
+      "GET /api/pets/custom-fields": () => ({
+        body: petForm({
+          statuses: [available, hold],
+          record: { id: PET_ID, species: "dog", updated_at: "2026-11-01" },
+          custom_fields: [
+            standardField("hold_until", "Hold Until", { field_type: "date" }),
+            standardField("tag_ids", "Tags", {
+              field_type: "tags",
+              options: ["Senior", "Bonded"],
+            }),
+          ],
+        }),
+      }),
+      [`GET /api/pets/${PET_ID}`]: () => ({
+        body: makePet({ tags: ["Senior"], alternative_names: "Maxie" }),
+      }),
+      [`PATCH /api/pets/${PET_ID}`]: () => ({ body: makePet() }),
+    });
+    const picks = ["status", "hold_until", "tags", "__pawplacer_done__"];
+    const offered: unknown[][] = [];
+    const { prompts } = scriptedPrompts({
+      "Fields to update": (config: PromptConfig) => {
+        offered.push(names(config));
+        return picks.shift();
+      },
+      Status: () => hold,
+      "Hold until": "2026-12-20",
+      Tags: (config: PromptConfig) => {
+        expect(config.choices).toEqual([
+          { name: "Senior", value: "Senior", checked: true },
+          { name: "Bonded", value: "Bonded", checked: false },
+        ]);
+        return ["Bonded"];
+      },
+    });
+
+    const result = await run(stub.url, ["pets", "update", PET_ID], {
+      interactive: true,
+      prompts,
+    });
+
+    expect(result.code).toBe(0);
+    expect(offered[0]).not.toContain("Hold Until");
+    expect(offered[1]).toContain("Hold Until");
+    expect(stub.requests.at(-1)?.body).toEqual({
+      status: hold.id,
+      hold_until: "2026-12-20",
+      tags: ["Bonded"],
+    });
+  });
+
+  it("shows alternative names and the hold date on a pet", async () => {
+    routes({
+      [`GET /api/pets/${PET_ID}`]: () => ({
+        body: makePet({ alternative_names: "Maxie", hold_until: "2026-12-20" }),
+      }),
+    });
+
+    const result = await run(stub.url, ["pets", "get", PET_ID], { tty: true });
+
+    expect(result.stdout).toMatch(/Alternative names\s+Maxie/);
+    expect(result.stdout).toMatch(/Hold until\s+2026-12-20/);
+  });
+
+  it("says nothing changed when every answer matches the pet", async () => {
+    routes({
+      "GET /api/pets/custom-fields": () => ({
+        body: petForm({
+          statuses: [available],
+          record: { id: PET_ID, species: "dog", updated_at: "2026-11-01" },
+        }),
+      }),
+      [`GET /api/pets/${PET_ID}`]: () => ({ body: makePet() }),
+    });
+    const keys = ["size", "__pawplacer_done__"];
+    const { prompts } = scriptedPrompts({
+      "Fields to update": () => keys.shift(),
+    });
+
+    const result = await run(stub.url, ["pets", "update", PET_ID], {
+      interactive: true,
+      prompts,
+    });
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("Nothing changed");
+    expect(stub.requests.some(({ method }) => method === "PATCH")).toBe(false);
+  });
+});
+
+describe("2.3.1 usage errors", () => {
+  it.each([
+    [
+      [
+        "pets",
+        "update",
+        "DOG-1",
+        "--data",
+        "{}",
+        "--expected-updated-at",
+        "  ",
+      ],
+      "updated_at",
+    ],
+    [
+      [
+        "pets",
+        "create",
+        "--data",
+        petJson(),
+        "--idempotency-key",
+        "a",
+        "--no-idempotency-key",
+      ],
+      "not both",
+    ],
+    [["pets", "create", "--file", "nope.json"], "Can't read nope.json"],
+    [["pets", "get", ""], "Give a pet UUID or custom_id."],
+    [["people", "get", " ", "--type", "adopter"], "Give a person UUID."],
+  ])("exits 2 for %j", async (args, message) => {
+    const result = await run(stub.url, args);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain(message);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it("refuses an API URL that isn't a URL", async () => {
+    const flag = await run("notaurl", ["pets", "list"]);
+    expect(flag.code).toBe(2);
+    expect(flag.stderr).toContain("--api-url must be a full URL");
+
+    const env = await run("", ["pets", "list"], {
+      env: { PAWPLACER_API_KEY: API_KEY, PAWPLACER_API_URL: "localhost:3000" },
+    });
+    expect(env.code).toBe(2);
+    expect(env.stderr).toContain("PAWPLACER_API_URL must be a full URL");
+  });
+
+  it("accepts exactly the --since formats the API accepts", async () => {
+    routes({ "GET /api/pets": petPage() });
+    for (const since of [
+      "2026-11-01",
+      "2026-11-01T12:30Z",
+      "2026-11-01T12:30:00.123-04:00",
+    ]) {
+      const result = await run(stub.url, ["pets", "list", "--since", since]);
+      expect(result.code).toBe(0);
+    }
+    for (const since of [
+      "Nov 1 2026",
+      "1",
+      "2026-12-07T16:00:00",
+      "2026-02-30",
+      "2026-11-01T24:00:00Z",
+    ]) {
+      const result = await run(stub.url, ["pets", "list", "--since", since]);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain("--since must be a date like 2026-11-01");
+    }
+    expect(
+      stub.requests.map(({ query }) => query.get("updated_since")),
+    ).toEqual([
+      "2026-11-01",
+      "2026-11-01T12:30Z",
+      "2026-11-01T12:30:00.123-04:00",
+    ]);
+  });
+
+  it("validates people --status against the person statuses", async () => {
+    const result = await run(stub.url, [
+      "people",
+      "list",
+      "--type",
+      "adopter",
+      "--status",
+      "approved",
+    ]);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("Allowed choices are pending, active");
+  });
+});
+
+describe("2.3.1 output and help", () => {
+  it("prints detail text instead of JSON and skips details the message already has", async () => {
+    routes({
+      "POST /api/pets": () => ({
+        status: 400,
+        body: {
+          error: "Validation failed: Missing required fields: breed",
+          code: "validation_failed",
+          details: [
+            "Missing required fields: breed",
+            { error: "custom_id must be unique within the account" },
+            { field: "weight", message: "must be a number" },
+          ],
+        },
+      }),
+    });
+
+    const result = await run(stub.url, ["pets", "create", "--data", petJson()]);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(
+      "  - custom_id must be unique within the account",
+    );
+    expect(result.stderr).toContain("  - weight: must be a number");
+    expect(result.stderr).not.toContain("  - Missing required fields");
+    expect(result.stderr).not.toContain("{");
+  });
+
+  it("labels a person's custom fields from the form in a terminal only", async () => {
+    const homeKey = "5ff64d21-3b9a-46d4-95ef-4a4a9c77b461";
+    routes({
+      "GET /api/people/person-1": () => ({
+        body: makePerson({
+          custom_field_data: { [homeKey]: "Castle", legacy_answer: "Yes" },
+        }),
+      }),
+      "GET /api/people/custom-fields": () => ({
+        body: {
+          type: "adopter",
+          custom_fields: [
+            {
+              field_key: homeKey,
+              label: "Home Type",
+              field_type: "select",
+              required: false,
+            },
+          ],
+        },
+      }),
+    });
+
+    const tty = await run(
+      stub.url,
+      ["people", "get", "person-1", "--type", "adopter"],
+      { tty: true },
+    );
+    expect(tty.stdout).toMatch(/Home Type\s+Castle/);
+    expect(tty.stdout).toMatch(/legacy_answer\s+Yes/);
+    expect(stub.requests[1]?.query.get("type")).toBe("adopter");
+
+    const piped = await run(stub.url, [
+      "people",
+      "get",
+      "person-1",
+      "--type",
+      "adopter",
+    ]);
+    expect(piped.json().custom_field_data[homeKey]).toBe("Castle");
+    expect(stub.requests).toHaveLength(3);
+  });
+
+  it("shows help for nested commands and marks --type as required", async () => {
+    const nested = await run(stub.url, ["help", "pets", "list"]);
+    expect(nested.code).toBe(0);
+    expect(nested.stdout).toContain("Usage: pawplacer pets list");
+    expect(nested.stdout).toContain("--all");
+
+    const unknown = await run(stub.url, ["help", "pets", "nope"]);
+    expect(unknown.code).toBe(2);
+
+    for (const args of [
+      ["people", "list"],
+      ["people", "get"],
+      ["people", "form"],
+      ["contracts"],
+    ]) {
+      const help = await run(stub.url, [...args, "--help"]);
+      expect(help.stdout).toMatch(/--type <type>[\s\S]*\(required\)/);
+    }
+  });
+
+  it("mentions --timeout when a request runs out of time", async () => {
+    const { createServer } = await import("node:net");
+    const sockets: import("node:net").Socket[] = [];
+    const server = createServer((socket) => sockets.push(socket));
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = server.address() as import("node:net").AddressInfo;
+
+    const result = await run(`http://127.0.0.1:${port}`, [
+      "--timeout",
+      "200",
+      "pets",
+      "list",
+    ]);
+
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("raise --timeout <ms>");
+  });
+
+  it("prints the update notice after the command unless --quiet", async () => {
+    routes({ "GET /api/pets": petPage() });
+    const updateCheck = async () => "Update available";
+
+    const shown = await run(stub.url, ["pets", "list"], { updateCheck });
+    expect(shown.stderr).toContain("Update available");
+
+    const quiet = await run(stub.url, ["--quiet", "pets", "list"], {
+      updateCheck,
+    });
+    expect(quiet.stderr).not.toContain("Update available");
+  });
+});
+
+describe("2.3.1 people prompts", () => {
+  it("skips fields the people API can't write and says why it didn't ask about an application", async () => {
+    routes({
+      "GET /api/people/custom-fields": () => ({
+        body: {
+          type: "adopter",
+          custom_fields: [
+            {
+              field_key: "tags-key",
+              label: "Tags",
+              field_type: "tags",
+              required: false,
+              sync_to_column: "tag_ids",
+              options: ["vip", "cats"],
+            },
+            {
+              field_key: "start-key",
+              label: "Start Date",
+              field_type: "date",
+              required: false,
+              sync_to_column: "start_date",
+            },
+            {
+              field_key: "email-key",
+              label: "Email Address",
+              field_type: "email",
+              required: true,
+              sync_to_column: "email",
+            },
+            {
+              field_key: "home-key",
+              label: "Home Type",
+              field_type: "select",
+              required: false,
+              options: ["House", "Castle"],
+            },
+            {
+              field_key: "pets-key",
+              label: "Number of pets",
+              field_type: "capacity",
+              required: false,
+            },
+          ],
+          application: {
+            template_id: PET_ID,
+            terms_required: false,
+            max_pets: 1,
+            enabled: true,
+            pet_selection_enabled: false,
+          },
+        },
+      }),
+      "POST /api/people": () => ({ body: makePerson() }),
+    });
+    const picks = [
+      "custom:home-key",
+      "custom:pets-key",
+      "tags",
+      "__pawplacer_done__",
+    ];
+    let offered: unknown[] = [];
+    const { asked, prompts } = scriptedPrompts({
+      "Person type": "adopter",
+      Name: "Jane",
+      "Add a field": (config: PromptConfig) => {
+        if (!offered.length) {
+          offered = (config.choices ?? []).map(({ value }) => value);
+        }
+        return picks.shift();
+      },
+      "Home Type": "Castle",
+      "Number of pets": 2,
+      Tags: ["vip"],
+    });
+
+    const result = await run(stub.url, ["people", "create"], {
+      interactive: true,
+      prompts,
+    });
+
+    expect(result.code).toBe(0);
+    expect(offered).toEqual([
+      "custom:home-key",
+      "custom:pets-key",
+      "tags",
+      "__pawplacer_done__",
+    ]);
+    expect(asked).toContain("number:Number of pets");
+    expect(asked.some((prompt) => prompt.includes("Submit this person"))).toBe(
+      false,
+    );
+    expect(result.stderr).toContain(
+      "Not asking about an application: the adopter form doesn't let applicants choose pets.",
+    );
+    expect(stub.requests.at(-1)?.body).toMatchObject({
+      status: "active",
+      tags: ["vip"],
+      custom_field_data: { "home-key": "Castle", "pets-key": 2 },
+    });
   });
 });

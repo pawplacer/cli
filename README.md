@@ -38,7 +38,8 @@ your CI's secrets.
 pawplacer guide
 pawplacer pets form
 pawplacer pets list --status available --species dog
-pawplacer pets get DOG-2026-001 [--include-internal]
+pawplacer pets get DOG-2026-001
+pawplacer pets get DOG-2026-001 --include-internal
 pawplacer pets update DOG-2026-001 --data '{"description":"Updated bio"}'
 pawplacer people list --type adopter --search "Jane"
 pawplacer adoption-fees
@@ -48,9 +49,10 @@ pawplacer contracts --type adopter
 ## Output
 
 In a terminal, lists print as tables and record lookups show labeled fields.
-Pet creation starts with the name and uses the workspace’s supported species,
-active statuses, and form fields. After saving, the CLI shows a short receipt
-and a profile link.
+Custom fields on `pets get` and `people get` are labeled from the form; a key
+with no matching form field prints as is. Pet creation starts with the name
+and uses the workspace’s supported species, active statuses, and form fields.
+After saving, the CLI shows a short receipt and a profile link.
 When output is piped, or with `--json`, every command prints JSON, so scripts
 and `jq` keep working:
 
@@ -60,6 +62,7 @@ pawplacer pets list --all --compact > pets.json
 ```
 
 List JSON matches the SDK: `{ "data": [...], "total", "limit", "offset", "hasMore" }`.
+People lists also have `"type"`.
 With `--all`, the CLI fetches every page and prints `{ "data": [...], "total" }`.
 
 Notices, such as the sample-data reminder and update notices, go to stderr, so
@@ -89,6 +92,9 @@ pawplacer pets form [<pet-uuid-or-custom-id>]
 Species: `dog`, `cat`, `rabbit`, `horse`, `small_furry`, `bird`, `barnyard`,
 `reptile`, `scales_fins_other`, `invertebrate`. `--status` takes any status
 name or label your account uses, like `available` or `"Ready for Adoption"`.
+`--since` takes a date (`2026-11-01`) or a time with a UTC offset
+(`2026-11-01T12:00:00Z`, `2026-11-01T12:00:00-05:00`), the same formats the
+API accepts.
 
 `pets form` shows your workspace's active statuses, the species it supports,
 and the fields on its pet form, with the `custom_field_data` key for each one.
@@ -111,6 +117,10 @@ applicant can choose, and whether the terms must be accepted.
 Types: `adopter`, `foster`, `surrender`, `volunteer`. Statuses: `pending`,
 `active`, `training`, `inactive`, `denied`, `suspended`, `blocked`.
 
+Applications can't be submitted through the CLI or API while the form's pet
+selection is off (`people form` shows **Pet selection Off**). `people create`
+then saves the person without asking about an application and says why.
+
 ### Fees, contracts, and setup
 
 ```bash
@@ -119,6 +129,7 @@ pawplacer contracts --type <adopter|foster|surrender|volunteer>
 pawplacer doctor
 pawplacer guide
 pawplacer guide --demo
+pawplacer help pets list
 ```
 
 ## Creating and updating
@@ -126,13 +137,26 @@ pawplacer guide --demo
 Give a payload one of three ways:
 
 ```bash
-pawplacer pets create --data '{"name":"Maple","species":"dog","age_category":"adult","sex":"female","size":"medium","status":"available"}'
+pawplacer pets create --data '{"name":"Maple","species":"dog","age_category":"adult","sex":"female","status":"available"}'
 pawplacer pets create --file pet.json
 cat pet.json | pawplacer pets create
 ```
 
 With no payload flag, the CLI prompts in a terminal and reads JSON from stdin
 when piped. `--file -` also reads stdin.
+
+A new pet always needs `name`, `species`, `age_category`, `sex`, and `status`.
+`size` is optional. Your workspace's pet form decides which other fields are
+required; run `pawplacer pets form` to see them. If any are missing, the API
+names them. A status with the Adopted role can't be set through the CLI or API:
+record adoptions in PawPlacer.
+
+Pets also take `alternative_names`, `hold_until`, and `tags`. `tags` are labels
+from your workspace's tag list, shown as the Tags field's options in
+`pawplacer pets form`; on update they replace the pet's tags. `hold_until` is
+accepted only while the status is Hold or Stray, so send that status in the
+same request when you change it. `people create` takes `tags` as well, except
+with an application.
 
 `pets update` sends only the fields you give it. Use `""` or `[]` to clear a
 field:
@@ -141,9 +165,14 @@ field:
 pawplacer pets update DOG-2026-001 --data '{"description":"","special_needs":[]}'
 ```
 
+Clearing doesn't apply to `health`, `size`, `age_years`, `age_months`, or the
+fields your pet form requires. The API refuses an update that blanks a required
+field.
+
 Preview an input file without saving it or using an API key. The preview is
-the exact body `pets create` would send, checked the same way. Export formats
-are `json`, `curl`, and `typescript`.
+the exact body `pets create` would send. Missing and unknown fields are caught
+here; values such as the species or status are checked by the API when you
+save. Export formats are `json`, `curl`, and `typescript`.
 
 ```bash
 pawplacer pets create --file pet.json --dry-run --format typescript
@@ -152,17 +181,23 @@ pawplacer pets create --file pet.json --dry-run --format typescript
 Use `pawplacer guide --demo` to practice without connecting to a workspace.
 For a live record, run `pawplacer pets create`.
 
-1. Enter the pet's name and basic information. The workspace form loads in the background.
-   Choose a status by its workspace label. Interactive create needs at least one active pet status.
-2. Answer required workspace fields. Search the visible fields on the form under **Add a field**, then choose **Done**.
+1. Enter the pet's name, species, age category, sex, and status. The workspace
+   form loads in the background. Choose a status by its workspace label.
+   Interactive create needs at least one active pet status.
+2. Answer every field your pet form requires. Then search the other visible
+   fields under **Add a field**, such as size, alternative names, or tags, and
+   choose **Done**. Tags are picked from your workspace's tags. **Hold until**
+   appears when the status is Hold or Stray.
 3. Review the draft. Choose **Edit fields**, export it, or choose **Save pet**.
+   With `--dry-run --format <format>`, the review offers only that export.
 
 New pets start private in the wizard and with JSON or file input. Choose
 **Show publicly** in the picker or send `"show_public": true` to enable
 public visibility.
 
 The save receipt shows the pet name, workspace, status, visibility, and a
-profile link. Use `--json` for the saved API response.
+profile link. With `--data` or `--file` the CLI doesn't load the form, so the
+receipt leaves out the workspace. Use `--json` for the saved API response.
 
 The wizard labels staff fields **Internal only**. Draft exports can include
 the values you entered. Keep them within your staff workflow. To read back
@@ -188,12 +223,14 @@ reapply your change, and retry.
 ### Prompts
 
 `pets update` and `people create` also accept interactive input. Pet prompts use
-the workspace's statuses and field definitions. In `pets update`, leaving a
-standard text or list answer blank clears that field.
+the workspace's statuses and field definitions. `pets update` always offers the
+name, species, age category, sex, size, and status. Each answer starts with the
+pet's current value: press Enter to keep it, or Backspace then Enter to clear
+it. Fields the form requires can't be cleared, so a blank answer keeps them.
 
 `people create` asks volunteers for skills, interests, preferred roles, and
-languages. For adopter and foster applications, it shows the contract, then
-asks for the pet IDs and whether the applicant accepted the terms.
+languages. For adopter and foster applications, it shows the contract and asks
+whether the applicant accepted the terms, then asks for the pet IDs.
 
 ### Idempotency
 
@@ -214,7 +251,7 @@ sends no key and turns off write retries.
 Use `pawplacer pets form` and `pawplacer people form --type <type>`
 to see your own `custom_field_data` keys. The keys below are examples.
 
-Pet with common optional fields (`pet.json`):
+Pet with common optional fields (`pet.json`). Your form may require more:
 
 ```json
 {
@@ -242,6 +279,11 @@ Pet with common optional fields (`pet.json`):
   "custom_field_data": { "kennel": "A12" }
 }
 ```
+
+Some fields don't come back the way you sent them. `age_years` and
+`age_months` are saved as an estimated `age_birthday`, so the saved pet has
+`age_years: null`. `custom_id` works for lookups such as
+`pawplacer pets get DOG-2026-001`, but pets always return `custom_id: null`.
 
 Foster (`foster.json`):
 
@@ -282,6 +324,8 @@ When editing a pet interactively, PawPlacer loads its assigned form and checks
 that the record has stayed current while you edit it.
 
 This surrender saves a new pet and links it in one transaction (`surrender.json`).
+To link a pet that's already in PawPlacer, give its UUID as `pet_id` in place
+of `create`, as in the second entry.
 
 ```json
 {
@@ -301,6 +345,10 @@ This surrender saves a new pet and links it in one transaction (`surrender.json`
       },
       "reason": "Moving",
       "urgency": "high"
+    },
+    {
+      "pet_id": "<pet-uuid>",
+      "reason": "Moving"
     }
   ]
 }
@@ -328,7 +376,7 @@ pawplacer people create --file surrender.json --idempotency-key "surrender:sam-2
 | ---- | ------- |
 | 0 | Success |
 | 1 | The API returned an error, the CLI couldn't reach it, or the payload is invalid (for example, a pet missing required fields) |
-| 2 | Usage error: a bad flag or value, a missing key, or a missing payload |
+| 2 | Usage error: a bad flag or value, a missing key, or a missing or unreadable payload |
 | 130 | You cancelled a prompt |
 
 API errors print the status, code, message, any field details, a hint when

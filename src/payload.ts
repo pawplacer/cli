@@ -1,4 +1,5 @@
 import { CliUsageError } from "./errors";
+import { isRecord } from "./values";
 
 export interface PayloadOptions {
   data?: string;
@@ -10,10 +11,6 @@ interface PayloadDeps {
   interactive: boolean;
   readFile: (path: string, encoding: BufferEncoding) => Promise<string>;
   readStdin: () => Promise<string>;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function parseJsonObject(
@@ -44,6 +41,20 @@ async function readStdinObject(deps: PayloadDeps) {
   return parseJsonObject(source, "stdin");
 }
 
+async function readFileText(path: string, deps: PayloadDeps): Promise<string> {
+  try {
+    return await deps.readFile(path, "utf8");
+  } catch (error) {
+    const reason =
+      isRecord(error) && error.code === "ENOENT"
+        ? "no such file"
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    throw new CliUsageError(`Can't read ${path}: ${reason}.`);
+  }
+}
+
 export function promptsForPayload(
   options: PayloadOptions,
   deps: Pick<PayloadDeps, "interactive">,
@@ -72,7 +83,7 @@ export async function readJsonPayload(
   }
   if (options.file !== undefined && options.file !== "-") {
     return parseJsonObject(
-      await deps.readFile(options.file, "utf8"),
+      await readFileText(options.file, deps),
       options.file,
     );
   }

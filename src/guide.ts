@@ -1,20 +1,34 @@
 import chalk from "chalk";
 import { PERSON_TYPES, PET_SPECIES } from "pawplacer-sdk";
 
+import type { ActionContext } from "./context";
+import { doctor } from "./doctor";
 import { choicesFrom } from "./labels";
 import type { Rendered } from "./output";
-import { draftPet, petExport } from "./pet-create";
-import { type ActionContext, resolveApiUrl } from "./program";
+import { previewPet } from "./pet-create";
 import { selectPetStatus } from "./prompts/pet";
 
 const ANY = "__any__";
 const GUIDE_PAGE_SIZE = 20;
 
-export async function runGuide(
-  context: ActionContext,
-  doctor: (context: ActionContext) => Promise<Rendered>,
-): Promise<Rendered> {
-  const { client, deps } = context;
+const TASKS = [
+  { name: "List available pets", value: "pets:available" },
+  { name: "Search pets", value: "pets:search" },
+  { name: "List pets by status", value: "pets:status" },
+  { name: "Show a pet", value: "pets:get" },
+  { name: "Preview a new pet", value: "pets:preview" },
+  { name: "Show the pet form", value: "pets:form" },
+  { name: "List people", value: "people:list" },
+  { name: "Search people", value: "people:search" },
+  { name: "Show a person", value: "people:get" },
+  { name: "Show a people form", value: "people:form" },
+  { name: "Show adoption fees", value: "adoption-fees" },
+  { name: "Show a contract", value: "contracts" },
+  { name: "Check my API key", value: "doctor" },
+] as const;
+
+export async function runGuide(context: ActionContext): Promise<Rendered> {
+  const { apiUrl, client, deps } = context;
   const { prompts } = deps;
   deps.stderr.write(
     `${chalk.bold("PawPlacer guide")}\n${chalk.gray(
@@ -24,21 +38,7 @@ export async function runGuide(
 
   const task = await prompts.select({
     message: "What do you want to do?",
-    choices: [
-      { name: "List available pets", value: "pets:available" },
-      { name: "Search pets", value: "pets:search" },
-      { name: "List pets by status", value: "pets:status" },
-      { name: "Show a pet", value: "pets:get" },
-      { name: "Preview a new pet", value: "pets:preview" },
-      { name: "Show the pet form", value: "pets:form" },
-      { name: "List people", value: "people:list" },
-      { name: "Search people", value: "people:search" },
-      { name: "Show a person", value: "people:get" },
-      { name: "Show a people form", value: "people:form" },
-      { name: "Show adoption fees", value: "adoption-fees" },
-      { name: "Show a contract", value: "contracts" },
-      { name: "Check my API key", value: "doctor" },
-    ],
+    choices: TASKS,
     pageSize: 12,
   });
 
@@ -88,17 +88,13 @@ export async function runGuide(
         }),
       };
     }
-    case "pets:preview": {
-      const apiUrl = resolveApiUrl(context.globals, deps.env);
-      const { payload, exportFormat } = await draftPet(
-        prompts,
-        deps.stderr,
-        () => client.pets.getForm(),
+    case "pets:preview":
+      return previewPet({
         apiUrl,
-        "export",
-      );
-      return petExport(payload, apiUrl, exportFormat ?? "json");
-    }
+        loadForm: () => client.pets.getForm(),
+        prompts,
+        stderr: deps.stderr,
+      });
     case "pets:get":
       return {
         view: "pet",
@@ -150,14 +146,9 @@ export async function runGuide(
     case "contracts":
       return {
         view: "contract",
-        value: await client.contracts.get(
-          await prompts.select({
-            message: "Contract",
-            choices: choicesFrom(PERSON_TYPES),
-          }),
-        ),
+        value: await client.contracts.get(await personType()),
       };
-    default:
+    case "doctor":
       return doctor(context);
   }
 }

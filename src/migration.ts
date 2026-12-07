@@ -43,7 +43,7 @@ export function assertNoRemovedUsage(argv: string[]): void {
   }
 
   for (const [index, arg] of argv.entries()) {
-    const flag = arg.split("=")[0] ?? arg;
+    const [flag] = arg.split("=");
     const hint = REMOVED_FLAGS[flag];
     if (hint) {
       throw new CliUsageError(`${flag} was removed in 2.0. ${hint}`);

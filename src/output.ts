@@ -8,10 +8,12 @@ import type {
   PersonForm,
   Pet,
   PetForm,
+  RateLimitInfo,
 } from "pawplacer-sdk";
 
+import { fieldLabel, syncedFields } from "./form-fields";
 import { humanize } from "./labels";
-import { isRecord } from "./payload";
+import { isRecord } from "./values";
 
 export type Writable = Pick<NodeJS.WriteStream, "write">;
 
@@ -34,6 +36,7 @@ export interface OutputMode {
 }
 
 export interface Rendered {
+  fields?: FormField[];
   value: unknown;
   sampleData?: boolean;
   summary?: string;
@@ -63,7 +66,7 @@ function truncate(value: string, width: number): string {
   return value.length > width ? `${value.slice(0, width - 1)}…` : value;
 }
 
-export function table(headers: string[], rows: string[][]): string {
+function table(headers: string[], rows: string[][]): string {
   const widths = headers.map((header, index) =>
     Math.min(
       MAX_CELL_WIDTH,
@@ -95,12 +98,35 @@ function keyValues(entries: [string, unknown][]): string {
     .join("\n");
 }
 
-function fieldLines(data: unknown, heading = "Fields"): string {
-  if (!isRecord(data)) return "";
+function fieldLines(
+  data: Record<string, unknown> | undefined,
+  fields: FormField[] = [],
+  heading = "Fields",
+): string {
+  const labels = new Map(fields.map((field) => [field.field_key, field.label]));
   const rows = keyValues(
-    Object.entries(data).map(([key, value]) => [humanize(key), value]),
+    Object.entries(data ?? {}).map(([key, value]) => [
+      labels.get(key) ?? key,
+      value,
+    ]),
   );
   return rows ? `\n\n${chalk.bold(heading)}\n${rows}` : "";
+}
+
+const PICKED_PET_VALUES = new Set([
+  "age_category",
+  "bad_with",
+  "good_with",
+  "health",
+  "sex",
+  "size",
+  "species",
+  "temperaments",
+]);
+
+function pickedLabel(value: unknown): unknown {
+  if (typeof value === "string") return humanize(value);
+  return Array.isArray(value) ? value.map(pickedLabel) : value;
 }
 
 export function renderPetDraft(
@@ -109,33 +135,26 @@ export function renderPetDraft(
 ): string {
   const { custom_field_data: answers, ...fields } = payload;
   const status = form.statuses.find(({ id }) => id === fields.status);
-  const metadata = new Map(
-    form.fields.map((field) => [field.field_key, field]),
-  );
-  const standard = new Map(
-    form.fields.flatMap((field) =>
-      field.sync_to_column ? [[field.sync_to_column, field] as const] : [],
-    ),
-  );
-  const labelFor = (key: string, field?: FormField) => {
-    const label = field?.label ?? humanize(key);
-    return field?.internal_only ? `${label} (Internal only)` : label;
-  };
+  const custom = new Map(form.fields.map((field) => [field.field_key, field]));
+  const standard = syncedFields(form.fields);
   return keyValues([
     ...Object.entries({
       ...fields,
       status: status?.label ?? fields.status,
-    }).map(([key, value]): [string, unknown] => [
-      key === "show_public"
-        ? "Show publicly"
-        : labelFor(key, standard.get(key)),
-      value,
-    ]),
+    }).map(([key, value]): [string, unknown] => {
+      const field = standard.get(key);
+      return [
+        key === "show_public"
+          ? "Show publicly"
+          : fieldLabel(field?.label ?? humanize(key), field),
+        PICKED_PET_VALUES.has(key) ? pickedLabel(value) : value,
+      ];
+    }),
     ...Object.entries(isRecord(answers) ? answers : {}).map(
-      ([key, value]): [string, unknown] => [
-        labelFor(key, metadata.get(key)),
-        value,
-      ],
+      ([key, value]): [string, unknown] => {
+        const field = custom.get(key);
+        return [fieldLabel(field?.label ?? key, field), value];
+      },
     ),
   ]);
 }
@@ -171,7 +190,7 @@ function renderPetList(page: PaginatedResponse<Pet>): string {
       pet.id,
       pet.name,
       humanize(pet.species),
-      pet.status ?? "",
+      pet.status,
       pet.show_public ? "Yes" : "No",
     ];
     if (anySample) {
@@ -191,12 +210,12 @@ function renderPersonList(page: PaginatedResponse<Person>): string {
     person.name,
     person.email ?? "",
     person.phone ?? "",
-    person.status ?? "",
+    person.status,
   ]);
   return `${table(["ID", "Name", "Email", "Phone", "Status"], rows)}\n\n${pageFooter(page, "people")}`;
 }
 
-function renderPet(pet: Pet): string {
+function renderPet(pet: Pet, fields?: FormField[]): string {
   const age = [
     pet.age_years ? `${pet.age_years} yr` : undefined,
     pet.age_months ? `${pet.age_months} mo` : undefined,
@@ -205,35 +224,40 @@ function renderPet(pet: Pet): string {
     .join(" ");
   return `${chalk.bold(pet.name)}\n${keyValues([
     ["ID", pet.id],
+    ["Alternative names", pet.alternative_names],
     ["Species", humanize(pet.species)],
     ["Breed", pet.breed],
     ["Color", pet.color],
-    ["Age", [humanize(pet.age_category ?? ""), age].filter(Boolean).join(", ")],
+    ["Age", [humanize(pet.age_category), age].filter(Boolean).join(", ")],
     ["Birthday", pet.age_birthday],
-    ["Sex", humanize(pet.sex ?? "")],
-    ["Size", humanize(pet.size ?? "")],
+    ["Sex", humanize(pet.sex)],
+    ["Size", humanize(pet.size)],
     ["Status", pet.status],
-    ["Health", humanize(pet.health ?? "")],
+    ["Health", humanize(pet.health)],
     ["Public", pet.show_public],
     ["Sample", pet.is_sample ? true : undefined],
     ["Adoption fee", pet.adoption_fee],
     ["Spayed/neutered", pet.spayed],
-    ["Good with", pet.good_with?.map(humanize)],
-    ["Bad with", pet.bad_with?.map(humanize)],
-    ["Temperaments", pet.temperaments?.map(humanize)],
+    ["Good with", pet.good_with.map(humanize)],
+    ["Bad with", pet.bad_with.map(humanize)],
+    ["Temperaments", pet.temperaments.map(humanize)],
     ["Special needs", pet.special_needs],
     ["Weight", pet.weight],
     ["Intake date", pet.intake_date],
     ["Outcome date", pet.outcome_date],
     ["Hold until", pet.hold_until],
     ["Tags", pet.tags],
-    ["Photos", pet.image_urls?.length || undefined],
+    ["Photos", pet.image_urls.length || undefined],
     ["Description", pet.description],
     ["Updated", pet.updated_at],
-  ])}${fieldLines(pet.custom_field_data)}${fieldLines(pet.internal_custom_field_data, "Internal fields")}`;
+  ])}${fieldLines(pet.custom_field_data, fields)}${fieldLines(
+    pet.internal_custom_field_data,
+    fields,
+    "Internal fields",
+  )}`;
 }
 
-function renderPerson(person: Person): string {
+function renderPerson(person: Person, fields?: FormField[]): string {
   const application = person.application
     ? `\n\n${chalk.bold("Application")}\n${keyValues([
         ["ID", person.application.id],
@@ -244,7 +268,7 @@ function renderPerson(person: Person): string {
   return `${chalk.bold(person.name)}\n${keyValues([
     ["ID", person.id],
     ["Type", humanize(person.type)],
-    ["Status", humanize(person.status ?? "")],
+    ["Status", humanize(person.status)],
     ["Email", person.email],
     ["Phone", person.phone],
     ["Address", person.address],
@@ -255,7 +279,7 @@ function renderPerson(person: Person): string {
     ["Languages", person.languages],
     ["Tags", person.tags],
     ["Updated", person.updated_at],
-  ])}${fieldLines(person.custom_field_data)}${application}`;
+  ])}${fieldLines(person.custom_field_data, fields)}${application}`;
 }
 
 function renderFields(fields: FormField[]): string {
@@ -346,7 +370,7 @@ export interface DoctorReport {
   formError?: string;
   formRequestId?: string;
   workspace?: string;
-  rateLimit?: { limit: number; remaining: number; reset: number };
+  rateLimit?: RateLimitInfo;
   requestId?: string;
   responseTimeMs: number;
   sampleData: boolean;
@@ -387,16 +411,16 @@ function renderDoctor(report: DoctorReport): string {
   ])}`;
 }
 
-function renderHuman(view: View, value: unknown): string {
+function renderHuman({ fields, value, view }: Rendered): string {
   switch (view) {
     case "pet-list":
       return renderPetList(value as PaginatedResponse<Pet>);
     case "person-list":
       return renderPersonList(value as PaginatedResponse<Person>);
     case "pet":
-      return renderPet(value as Pet);
+      return renderPet(value as Pet, fields);
     case "person":
-      return renderPerson(value as Person);
+      return renderPerson(value as Person, fields);
     case "pet-form":
       return renderPetForm(value as PetForm);
     case "person-form":
@@ -425,5 +449,5 @@ export function writeResult(
     );
     return;
   }
-  stdout.write(`${result.summary ?? renderHuman(result.view, result.value)}\n`);
+  stdout.write(`${result.summary ?? renderHuman(result)}\n`);
 }

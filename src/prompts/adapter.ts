@@ -22,15 +22,21 @@ export function defaultPrompts(): PromptAdapter {
   return { checkbox, confirm, input, number, password, search, select };
 }
 
-export function searchChoice(
+export interface SearchChoice<T> {
+  description?: string;
+  name: string;
+  value: T;
+}
+
+export function searchChoice<T>(
   prompts: PromptAdapter,
   options: {
-    choices: { name: string; value: string; description?: string }[];
-    default?: string;
+    choices: SearchChoice<T>[];
+    default?: T;
     message: string;
     pageSize?: number;
   },
-): Promise<string> {
+): Promise<T> {
   if (!prompts.search) return prompts.select(options);
   const { choices, default: defaultValue, message, pageSize } = options;
   const suggested = choices.find((choice) => choice.value === defaultValue);
@@ -43,7 +49,8 @@ export function searchChoice(
     source: (term) => {
       const tokens = (term ?? "").toLowerCase().trim().split(/\s+/);
       return ordered.filter((choice) => {
-        const searchable = `${choice.name} ${choice.value}`.toLowerCase();
+        const value = typeof choice.value === "string" ? choice.value : "";
+        const searchable = `${choice.name} ${value}`.toLowerCase();
         return tokens.every((token) => searchable.includes(token));
       });
     },
