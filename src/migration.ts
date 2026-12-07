@@ -10,17 +10,28 @@ const REMOVED_FLAGS: Record<string, string> = {
   "--updated-since": "Use --since.",
 };
 
+const REMOVED_COMMANDS: Record<string, string> = {
+  "pets search":
+    "`pets search` was removed in 2.0. Use `pawplacer pets list --search <query>`.",
+  "pets status":
+    "`pets status` was removed in 2.0. Use `pawplacer pets list --status <status>`.",
+  "pets fields":
+    "`pets fields` was removed in 2.3. Use `pawplacer pets form`; its JSON has the fields under `fields`.",
+  "pets custom-fields":
+    "`pets custom-fields` was removed in 2.3. Use `pawplacer pets form`; its JSON has the fields under `fields`.",
+  "people fields":
+    "`people fields` was removed in 2.3. Use `pawplacer people form --type <type>`; its JSON has the fields under `fields`.",
+  "people custom-fields":
+    "`people custom-fields` was removed in 2.3. Use `pawplacer people form --type <type>`; its JSON has the fields under `fields`.",
+};
+
 function removedCommandHint(argv: string[]): string | undefined {
-  const petsIndex = argv.indexOf("pets");
-  if (petsIndex === -1) {
-    return undefined;
-  }
-  const command = argv.slice(petsIndex + 1).find((arg) => !arg.startsWith("-"));
-  if (command === "search") {
-    return "`pets search` was removed in 2.0. Use `pawplacer pets list --search <query>`.";
-  }
-  if (command === "status") {
-    return "`pets status` was removed in 2.0. Use `pawplacer pets list --status <status>`.";
+  for (const group of ["pets", "people"]) {
+    const index = argv.indexOf(group);
+    if (index === -1) continue;
+    const command = argv.slice(index + 1).find((arg) => !arg.startsWith("-"));
+    const hint = REMOVED_COMMANDS[`${group} ${command}`];
+    if (hint) return hint;
   }
   return undefined;
 }

@@ -5,22 +5,25 @@ import type {
   FormField,
   PaginatedResponse,
   Person,
+  PersonForm,
   Pet,
   PetForm,
 } from "pawplacer-sdk";
 
-import { humanize, PET_SPECIES } from "./constants";
+import { humanize } from "./labels";
+import { isRecord } from "./payload";
 
 export type Writable = Pick<NodeJS.WriteStream, "write">;
 
 export type View =
   | "adoption-fees"
   | "contract"
-  | "fields"
   | "doctor"
   | "person"
+  | "person-form"
   | "person-list"
   | "pet"
+  | "pet-form"
   | "pet-list"
   | "json"
   | "text";
@@ -32,18 +35,12 @@ export interface OutputMode {
 
 export interface Rendered {
   value: unknown;
+  sampleData?: boolean;
   summary?: string;
   view: View;
 }
 
 const MAX_CELL_WIDTH = 40;
-const SPECIES_LABELS = new Map<string, string>(
-  PET_SPECIES.map((species) => [species.value, species.name]),
-);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
 
 function display(value: unknown): string | undefined {
   if (value === undefined || value === null || value === "") {
@@ -111,7 +108,7 @@ export function renderPetDraft(
   form: PetForm,
 ): string {
   const { custom_field_data: answers, ...fields } = payload;
-  const status = form.statuses?.find(({ id }) => id === fields.status);
+  const status = form.statuses.find(({ id }) => id === fields.status);
   const metadata = new Map(
     form.fields.map((field) => [field.field_key, field]),
   );
@@ -173,7 +170,7 @@ function renderPetList(page: PaginatedResponse<Pet>): string {
     const row = [
       pet.id,
       pet.name,
-      SPECIES_LABELS.get(pet.species) ?? humanize(pet.species ?? ""),
+      humanize(pet.species),
       pet.status ?? "",
       pet.show_public ? "Yes" : "No",
     ];
@@ -208,7 +205,7 @@ function renderPet(pet: Pet): string {
     .join(" ");
   return `${chalk.bold(pet.name)}\n${keyValues([
     ["ID", pet.id],
-    ["Species", SPECIES_LABELS.get(pet.species) ?? pet.species],
+    ["Species", humanize(pet.species)],
     ["Breed", pet.breed],
     ["Color", pet.color],
     ["Age", [humanize(pet.age_category ?? ""), age].filter(Boolean).join(", ")],
@@ -265,7 +262,7 @@ function renderFields(fields: FormField[]): string {
   if (!fields.length) {
     return chalk.gray("No fields.");
   }
-  return table(
+  return `${chalk.bold("Fields")}\n${table(
     ["Key", "Label", "Type", "Required", "Section", "Visibility"],
     fields.map((field) => [
       field.field_key,
@@ -275,7 +272,46 @@ function renderFields(fields: FormField[]): string {
       field.section ?? "",
       field.hidden ? "Hidden" : field.internal_only ? "Internal only" : "",
     ]),
-  );
+  )}`;
+}
+
+function renderPetForm(form: PetForm): string {
+  const record = form.record
+    ? `${keyValues([
+        ["Pet ID", form.record.id],
+        ["Pet species", humanize(form.record.species ?? "")],
+        ["Pet updated", form.record.updated_at],
+      ])}\n\n`
+    : "";
+  const statuses = form.statuses.length
+    ? table(
+        ["Status", "Name", "Care state"],
+        form.statuses.map((status) => [
+          status.label,
+          status.name,
+          humanize(status.care_state),
+        ]),
+      )
+    : chalk.gray("No active statuses.");
+  return `${chalk.bold(`${form.workspace.name} pet form`)}\n${record}${keyValues(
+    [["Supported species", form.supported_species.map(humanize)]],
+  )}\n\n${statuses}\n\n${renderFields(form.fields)}`;
+}
+
+function renderPersonForm(form: PersonForm): string {
+  const settings = form.application
+    ? `${keyValues([
+        ["Applications", form.application.enabled ? "On" : "Off"],
+        [
+          "Pet selection",
+          form.application.pet_selection_enabled ? "On" : "Off",
+        ],
+        ["Max pets", form.application.max_pets],
+        ["Terms required", form.application.terms_required],
+        ["Template ID", form.application.template_id],
+      ])}\n\n`
+    : "";
+  return `${chalk.bold(`${humanize(form.type)} form`)}\n${settings}${renderFields(form.fields)}`;
 }
 
 function renderAdoptionFees(fees: AdoptionFeeEntry[]): string {
@@ -285,7 +321,7 @@ function renderAdoptionFees(fees: AdoptionFeeEntry[]): string {
   return table(
     ["Species", "Rule", "Value", "Adjustment"],
     fees.map((fee) => [
-      SPECIES_LABELS.get(fee.species) ?? humanize(fee.species),
+      humanize(fee.species),
       humanize(fee.attribute_type),
       humanize(fee.attribute_value),
       String(fee.adjustment),
@@ -361,8 +397,10 @@ function renderHuman(view: View, value: unknown): string {
       return renderPet(value as Pet);
     case "person":
       return renderPerson(value as Person);
-    case "fields":
-      return renderFields(value as FormField[]);
+    case "pet-form":
+      return renderPetForm(value as PetForm);
+    case "person-form":
+      return renderPersonForm(value as PersonForm);
     case "adoption-fees":
       return renderAdoptionFees(value as AdoptionFeeEntry[]);
     case "contract":

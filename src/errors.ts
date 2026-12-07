@@ -6,7 +6,7 @@ import {
   PawPlacerStaleUpdateError,
 } from "pawplacer-sdk";
 
-export const EXIT_CODES = {
+const EXIT_CODES = {
   ok: 0,
   error: 1,
   usage: 2,
@@ -17,6 +17,13 @@ export class CliUsageError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "CliUsageError";
+  }
+}
+
+export class CancelledError extends Error {
+  constructor() {
+    super("Cancelled.");
+    this.name = "CancelledError";
   }
 }
 
@@ -32,7 +39,10 @@ const API_ERROR_HINTS: Record<string, string> = {
 };
 
 function isPromptCancel(error: unknown): boolean {
-  return error instanceof Error && error.name === "ExitPromptError";
+  return (
+    error instanceof CancelledError ||
+    (error instanceof Error && error.name === "ExitPromptError")
+  );
 }
 
 export function isNetworkError(error: unknown): error is Error {
@@ -81,7 +91,7 @@ function formatStaleUpdate(error: PawPlacerStaleUpdateError): string[] {
       ? [`The pet's updated_at is now ${error.currentUpdatedAt}.`]
       : []),
     chalk.gray(
-      "Hint: Nothing was saved. Run `pawplacer pets get <pet-uuid>` to see the current pet, then retry with --expected-updated-at set to its updated_at.",
+      "Hint: Nothing was saved. Run `pawplacer pets get <id-or-custom-id>` to see the current pet, then retry with --expected-updated-at set to its updated_at.",
     ),
   ];
 }

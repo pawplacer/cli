@@ -1,20 +1,18 @@
 import chalk from "chalk";
+import { PERSON_TYPES, PET_SPECIES } from "pawplacer-sdk";
 
-import { CONTRACT_TYPES, humanize, PET_SPECIES } from "./constants";
+import { choicesFrom } from "./labels";
 import type { Rendered } from "./output";
 import { draftPet, petExport } from "./pet-create";
 import { type ActionContext, resolveApiUrl } from "./program";
-import { personTypeChoices } from "./prompts/person";
 import { selectPetStatus } from "./prompts/pet";
 
 const ANY = "__any__";
 const GUIDE_PAGE_SIZE = 20;
 
-type Context = ActionContext & { apiKey: string };
-
 export async function runGuide(
-  context: Context,
-  doctor: (context: Context) => Promise<Rendered>,
+  context: ActionContext,
+  doctor: (context: ActionContext) => Promise<Rendered>,
 ): Promise<Rendered> {
   const { client, deps } = context;
   const { prompts } = deps;
@@ -32,11 +30,11 @@ export async function runGuide(
       { name: "List pets by status", value: "pets:status" },
       { name: "Show a pet", value: "pets:get" },
       { name: "Preview a new pet", value: "pets:preview" },
-      { name: "List pet fields", value: "pets:fields" },
+      { name: "Show the pet form", value: "pets:form" },
       { name: "List people", value: "people:list" },
       { name: "Search people", value: "people:search" },
       { name: "Show a person", value: "people:get" },
-      { name: "List people fields", value: "people:fields" },
+      { name: "Show a people form", value: "people:form" },
       { name: "Show adoption fees", value: "adoption-fees" },
       { name: "Show a contract", value: "contracts" },
       { name: "Check my API key", value: "doctor" },
@@ -45,13 +43,19 @@ export async function runGuide(
   });
 
   const personType = () =>
-    prompts.select({ message: "Person type", choices: personTypeChoices() });
+    prompts.select({
+      message: "Person type",
+      choices: choicesFrom(PERSON_TYPES),
+    });
 
   switch (task) {
     case "pets:available": {
       const species = await prompts.select({
         message: "Species",
-        choices: [{ name: "Any species", value: ANY }, ...PET_SPECIES],
+        choices: [
+          { name: "Any species", value: ANY },
+          ...choicesFrom(PET_SPECIES),
+        ],
       });
       return {
         view: "pet-list",
@@ -91,7 +95,7 @@ export async function runGuide(
         deps.stderr,
         () => client.pets.getForm(),
         apiUrl,
-        true,
+        "export",
       );
       return petExport(payload, apiUrl, exportFormat ?? "json");
     }
@@ -102,11 +106,8 @@ export async function runGuide(
           await prompts.input({ message: "Pet ID", required: true }),
         ),
       };
-    case "pets:fields":
-      return {
-        view: "fields",
-        value: await client.pets.getFields(),
-      };
+    case "pets:form":
+      return { view: "pet-form", value: await client.pets.getForm() };
     case "people:list":
       return {
         view: "person-list",
@@ -139,10 +140,10 @@ export async function runGuide(
         ),
       };
     }
-    case "people:fields":
+    case "people:form":
       return {
-        view: "fields",
-        value: await client.people.getFields(await personType()),
+        view: "person-form",
+        value: await client.people.getForm(await personType()),
       };
     case "adoption-fees":
       return { view: "adoption-fees", value: await client.adoptionFees.get() };
@@ -152,10 +153,7 @@ export async function runGuide(
         value: await client.contracts.get(
           await prompts.select({
             message: "Contract",
-            choices: CONTRACT_TYPES.map((value) => ({
-              name: humanize(value),
-              value,
-            })),
+            choices: choicesFrom(PERSON_TYPES),
           }),
         ),
       };

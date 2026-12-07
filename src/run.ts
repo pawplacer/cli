@@ -2,7 +2,7 @@ import process from "node:process";
 
 import { exitCodeFor, formatError } from "./errors";
 import type { Writable } from "./output";
-import { DEFAULT_API_URL, type ProgramDeps, runProgram } from "./program";
+import { type ProgramDeps, resolveApiUrl, runProgram } from "./program";
 
 function flagValue(argv: string[], flag: string): string | undefined {
   const inline = argv.find((arg) => arg.startsWith(`${flag}=`));
@@ -24,10 +24,7 @@ export async function runCli(
     return 0;
   } catch (error) {
     const message = formatError(error, {
-      apiUrl:
-        flagValue(argv, "--api-url") ??
-        env.PAWPLACER_API_URL ??
-        DEFAULT_API_URL,
+      apiUrl: resolveApiUrl({ apiUrl: flagValue(argv, "--api-url") }, env),
       debug: argv.includes("--debug"),
     });
     if (message) {

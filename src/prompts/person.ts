@@ -1,23 +1,18 @@
 import chalk from "chalk";
-import type {
-  ApplicationFormSettings,
-  ContractType,
-  PersonForm,
-  PersonType,
-} from "pawplacer-sdk";
-
 import {
-  choicesFrom,
-  humanize,
+  type ApplicationFormSettings,
   PERSON_CREATE_STATUSES,
   PERSON_TYPES,
-} from "../constants";
+  type PersonForm,
+  type PersonType,
+} from "pawplacer-sdk";
 import { CliUsageError } from "../errors";
+import { choicesFrom, humanize } from "../labels";
 import type { Writable } from "../output";
+import { isRecord } from "../payload";
 import { type PromptAdapter, splitList } from "./adapter";
 import {
   isPersonColumnField,
-  isRecord,
   normalizeCustomFields,
   optionLabel,
   promptForCustomFieldsPayload,
@@ -31,13 +26,9 @@ const VOLUNTEER_LIST_FIELDS = [
 ] as const;
 
 export interface PersonPromptDeps {
-  loadContract: (type: ContractType) => Promise<unknown>;
+  loadContract: (type: PersonType) => Promise<unknown>;
   loadForm: (type: PersonType) => Promise<PersonForm>;
   stderr: Writable;
-}
-
-export function personTypeChoices() {
-  return PERSON_TYPES.map((value) => ({ name: humanize(value), value }));
 }
 
 async function promptForApplication(
@@ -98,7 +89,7 @@ export async function promptForPersonCreate(
 ): Promise<Record<string, unknown>> {
   const type = await prompts.select({
     message: "Person type",
-    choices: personTypeChoices(),
+    choices: choicesFrom(PERSON_TYPES),
   });
   const form = await deps.loadForm(type);
   const customFields = normalizeCustomFields(form.fields, isPersonColumnField);

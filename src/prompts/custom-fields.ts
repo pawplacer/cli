@@ -1,4 +1,5 @@
-import { humanize } from "../constants";
+import { humanize } from "../labels";
+import { isRecord } from "../payload";
 import { type PromptAdapter, searchChoice } from "./adapter";
 
 const PERSON_COLUMN_FIELD_KEYS = new Set([
@@ -43,10 +44,6 @@ export interface NormalizedCustomField {
   required: boolean;
   section?: string;
   sectionOrder?: number;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function normalizeToken(value: string): string {

@@ -1,17 +1,17 @@
-import type { FormField, PetForm, PetFormStatus } from "pawplacer-sdk";
 import {
-  type Choice,
-  choicesFrom,
-  humanize,
+  type FormField,
   PET_AGE_CATEGORIES,
   PET_COMPATIBILITIES,
-  PET_HEALTH,
+  PET_HEALTH_STATUSES,
   PET_SEXES,
   PET_SIZES,
   PET_SPECIES,
   PET_TEMPERAMENTS,
-} from "../constants";
+  type PetForm,
+  type PetFormStatus,
+} from "pawplacer-sdk";
 import { CliUsageError } from "../errors";
+import { type Choice, choicesFrom, humanize } from "../labels";
 import { type PromptAdapter, searchChoice, splitList } from "./adapter";
 import {
   type CustomFieldOption,
@@ -35,8 +35,8 @@ interface FieldContext {
   species?: string;
   syncedFields: Map<string, FormField>;
   mode: Mode;
-  statuses?: PetFormStatus[];
-  supportedSpecies?: readonly string[];
+  statuses: PetFormStatus[];
+  supportedSpecies: readonly string[];
   prompts: PromptAdapter;
 }
 
@@ -187,13 +187,8 @@ function yesNo(key: string, label: string, defaultValue: boolean): PetField {
 
 export async function selectPetStatus(
   prompts: PromptAdapter,
-  statuses: PetFormStatus[] | undefined,
+  statuses: PetFormStatus[],
 ): Promise<PetFormStatus> {
-  if (!statuses) {
-    throw new CliUsageError(
-      "Workspace statuses are unavailable. Try again once this server supports pet form statuses.",
-    );
-  }
   if (!statuses.length) {
     throw new CliUsageError("This workspace has no active pet statuses.");
   }
@@ -257,10 +252,9 @@ const speciesField: PetField = {
   key: "species",
   label: "Species",
   ask: ({ prompts, supportedSpecies, mode }) => {
-    const choices =
-      supportedSpecies === undefined
-        ? PET_SPECIES
-        : PET_SPECIES.filter(({ value }) => supportedSpecies.includes(value));
+    const choices = choicesFrom(
+      PET_SPECIES.filter((species) => supportedSpecies.includes(species)),
+    );
     if (!choices.length) {
       throw new CliUsageError(
         "This workspace has no species supported by the pet API.",
@@ -276,14 +270,16 @@ const speciesField: PetField = {
 const CORE_FIELDS: PetField[] = [
   text("name", "Pet name", { required: true }),
   speciesField,
-  pick("age_category", "Age category", PET_AGE_CATEGORIES),
-  pick("sex", "Sex", PET_SEXES),
-  pick("size", "Size", PET_SIZES),
+  pick("age_category", "Age category", choicesFrom(PET_AGE_CATEGORIES)),
+  pick("sex", "Sex", choicesFrom(PET_SEXES)),
+  pick("size", "Size", choicesFrom(PET_SIZES)),
   statusField,
 ];
 
 const BASIC_FIELDS: PetField[] = [
-  pick("health", "Health", PET_HEALTH, { optional: true }),
+  pick("health", "Health", choicesFrom(PET_HEALTH_STATUSES), {
+    optional: true,
+  }),
   list("breed", "Breeds"),
   adoptionFeeField,
   text("description", "Description"),
@@ -422,7 +418,7 @@ function standardFieldChoices(
       return [];
     }
     const visible = field.key === "show_public" || definition !== undefined;
-    if (!visible || (field.key === "status" && !context.statuses?.length))
+    if (!visible || (field.key === "status" && !context.statuses.length))
       return [];
     return [petFieldChoice(field, context, payload, definition)];
   });
