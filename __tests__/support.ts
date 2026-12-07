@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import chalk from "chalk";
-import type { Person, Pet } from "pawplacer-sdk";
+import { PET_SPECIES, type Person, type Pet } from "pawplacer-sdk";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 
 import type { PromptAdapter } from "../src/prompts/adapter";
@@ -154,6 +154,14 @@ export const MINIMAL_PET = {
 
 export const petJson = (overrides: Record<string, unknown> = {}) =>
   JSON.stringify({ ...MINIMAL_PET, ...overrides });
+
+export const petForm = (overrides: Record<string, unknown> = {}) => ({
+  custom_fields: [],
+  workspace: { name: "Demo Rescue" },
+  statuses: [],
+  supported_species: [...PET_SPECIES],
+  ...overrides,
+});
 
 export function page<T>(
   key: string,

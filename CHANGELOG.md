@@ -1,5 +1,19 @@
 # PawPlacer CLI changelog
 
+## [2.3.0]
+
+- `pets form` shows your workspace's active statuses, supported species, and pet form fields. `pets form <pet-uuid-or-custom-id>` shows the form assigned to that pet. `people form --type <type>` shows a person form and its application settings.
+- `pets get` takes a pet's `custom_id` as well as its UUID.
+- The save receipt shows the pet's status instead of a Pets section, and `Public` instead of `Public visibility enabled`.
+- `doctor` checks the pet form with the same client and timeout as the pets list.
+- `pets create --dry-run` previews the exact body a create would send and rejects the same input, such as unknown fields. An invalid payload now exits with 1, like `pets create`, instead of 2, and the error names every missing required field.
+- Sizes read `Extra small` and `Extra large` instead of `X Small` and `X Large`.
+- Built on `pawplacer-sdk` 2.3.0. Applications with more than five pets are now refused by the API rather than by the SDK.
+
+### Removed
+
+- `pets fields`, `pets custom-fields`, `people fields`, and `people custom-fields`. Use `pets form` and `people form`; their JSON is an object with the fields under `fields` instead of a bare array. The old commands print what to use instead.
+
 ## [2.2.0]
 
 - Enter the pet’s name while PawPlacer loads your workspace’s form. Choose from its species and active statuses, then search optional fields in one picker.

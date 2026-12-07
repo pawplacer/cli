@@ -6,13 +6,17 @@ export interface PayloadOptions {
   prompt?: boolean;
 }
 
-export interface PayloadDeps {
+interface PayloadDeps {
   interactive: boolean;
   readFile: (path: string, encoding: BufferEncoding) => Promise<string>;
   readStdin: () => Promise<string>;
 }
 
-export function parseJsonObject(
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseJsonObject(
   source: string,
   label: string,
 ): Record<string, unknown> {
@@ -24,10 +28,10 @@ export function parseJsonObject(
     throw new CliUsageError(`${label} must contain valid JSON: ${message}`);
   }
 
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     throw new CliUsageError(`${label} must be a JSON object`);
   }
-  return parsed as Record<string, unknown>;
+  return parsed;
 }
 
 async function readStdinObject(deps: PayloadDeps) {
@@ -40,11 +44,10 @@ async function readStdinObject(deps: PayloadDeps) {
   return parseJsonObject(source, "stdin");
 }
 
-export async function readPayload(
+export function promptsForPayload(
   options: PayloadOptions,
-  deps: PayloadDeps,
-  prompt: () => Promise<Record<string, unknown>>,
-): Promise<Record<string, unknown>> {
+  deps: Pick<PayloadDeps, "interactive">,
+): boolean {
   const sources = [
     options.data !== undefined,
     options.file !== undefined,
@@ -54,23 +57,34 @@ export async function readPayload(
   if (sources > 1) {
     throw new CliUsageError("Use only one of --data, --file, or --prompt.");
   }
+  if (options.prompt && !deps.interactive) {
+    throw new CliUsageError("--prompt needs an interactive terminal.");
+  }
+  return options.prompt === true || (sources === 0 && deps.interactive);
+}
+
+export async function readJsonPayload(
+  options: PayloadOptions,
+  deps: PayloadDeps,
+): Promise<Record<string, unknown>> {
   if (options.data !== undefined) {
     return parseJsonObject(options.data, "--data");
   }
-  if (options.file === "-") {
-    return readStdinObject(deps);
-  }
-  if (options.file !== undefined) {
+  if (options.file !== undefined && options.file !== "-") {
     return parseJsonObject(
       await deps.readFile(options.file, "utf8"),
       options.file,
     );
   }
-  if (options.prompt && !deps.interactive) {
-    throw new CliUsageError("--prompt needs an interactive terminal.");
-  }
-  if (options.prompt || deps.interactive) {
-    return prompt();
-  }
   return readStdinObject(deps);
+}
+
+export async function readPayload(
+  options: PayloadOptions,
+  deps: PayloadDeps,
+  prompt: () => Promise<Record<string, unknown>>,
+): Promise<Record<string, unknown>> {
+  return promptsForPayload(options, deps)
+    ? prompt()
+    : readJsonPayload(options, deps);
 }

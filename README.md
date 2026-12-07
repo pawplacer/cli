@@ -36,8 +36,9 @@ your CI's secrets.
 
 ```bash
 pawplacer guide
+pawplacer pets form
 pawplacer pets list --status available --species dog
-pawplacer pets get <pet-uuid> [--include-internal]
+pawplacer pets get DOG-2026-001 [--include-internal]
 pawplacer pets update DOG-2026-001 --data '{"description":"Updated bio"}'
 pawplacer people list --type adopter --search "Jane"
 pawplacer adoption-fees
@@ -78,16 +79,20 @@ Danger Zone** before you sync anything to a live website.
 ```bash
 pawplacer pets list [--status <status>] [--species <species>] [--search <text>]
                     [--since <date>] [--limit <1-100>] [--offset <n>] [--all]
-pawplacer pets get <pet-uuid> [--include-internal]
-pawplacer pets create [--data <json> | --file <path> | --prompt]
+pawplacer pets get <pet-uuid-or-custom-id> [--include-internal]
+pawplacer pets create [--data <json> | --file <path> | --prompt] [--dry-run [--format <format>]]
 pawplacer pets update <pet-uuid-or-custom-id> [--data <json> | --file <path> | --prompt]
                       [--expected-updated-at <timestamp>]
-pawplacer pets fields
+pawplacer pets form [<pet-uuid-or-custom-id>]
 ```
 
 Species: `dog`, `cat`, `rabbit`, `horse`, `small_furry`, `bird`, `barnyard`,
 `reptile`, `scales_fins_other`, `invertebrate`. `--status` takes any status
 name or label your account uses, like `available` or `"Ready for Adoption"`.
+
+`pets form` shows your workspace's active statuses, the species it supports,
+and the fields on its pet form, with the `custom_field_data` key for each one.
+Give it a pet to see the form assigned to that pet.
 
 ### People
 
@@ -96,8 +101,12 @@ pawplacer people list --type <type> [--status <status>] [--search <text>]
                       [--since <date>] [--limit <1-100>] [--offset <n>] [--all]
 pawplacer people get <person-uuid> --type <type>
 pawplacer people create [--data <json> | --file <path> | --prompt]
-pawplacer people fields --type <type>
+pawplacer people form --type <type>
 ```
+
+`people form` shows the fields for that type and, for adopters and fosters,
+the application settings: whether applications are on, how many pets an
+applicant can choose, and whether the terms must be accepted.
 
 Types: `adopter`, `foster`, `surrender`, `volunteer`. Statuses: `pending`,
 `active`, `training`, `inactive`, `denied`, `suspended`, `blocked`.
@@ -132,8 +141,9 @@ field:
 pawplacer pets update DOG-2026-001 --data '{"description":"","special_needs":[]}'
 ```
 
-Preview an input file without saving it or using an API key. Export formats are
-`json`, `curl`, and `typescript`.
+Preview an input file without saving it or using an API key. The preview is
+the exact body `pets create` would send, checked the same way. Export formats
+are `json`, `curl`, and `typescript`.
 
 ```bash
 pawplacer pets create --file pet.json --dry-run --format typescript
@@ -143,7 +153,7 @@ Use `pawplacer guide --demo` to practice without connecting to a workspace.
 For a live record, run `pawplacer pets create`.
 
 1. Enter the pet's name and basic information. The workspace form loads in the background.
-   Choose a status by its workspace label. Interactive create needs the server to provide active pet statuses.
+   Choose a status by its workspace label. Interactive create needs at least one active pet status.
 2. Answer required workspace fields. Search the visible fields on the form under **Add a field**, then choose **Done**.
 3. Review the draft. Choose **Edit fields**, export it, or choose **Save pet**.
 
@@ -151,13 +161,13 @@ New pets start private in the wizard and with JSON or file input. Choose
 **Show publicly** in the picker or send `"show_public": true` to enable
 public visibility.
 
-The save receipt shows the pet name, workspace, where it appears in Pets,
-visibility, and a profile link. Use `--json` for the saved API response.
+The save receipt shows the pet name, workspace, status, visibility, and a
+profile link. Use `--json` for the saved API response.
 
 The wizard labels staff fields **Internal only**. Draft exports can include
 the values you entered. Keep them within your staff workflow. To read back
 internal answers with a permitted key, run
-`pawplacer pets get <pet-uuid> --include-internal`.
+`pawplacer pets get <pet-uuid-or-custom-id> --include-internal`.
 
 ### Don't overwrite newer edits
 
@@ -201,7 +211,7 @@ sends no key and turns off write retries.
 
 ## Examples
 
-Use `pawplacer pets fields` and `pawplacer people fields --type <type>`
+Use `pawplacer pets form` and `pawplacer people form --type <type>`
 to see your own `custom_field_data` keys. The keys below are examples.
 
 Pet with common optional fields (`pet.json`):
@@ -304,7 +314,7 @@ pawplacer people create --file surrender.json --idempotency-key "surrender:sam-2
 
 ```
 --api-key <key>   API key (default: PAWPLACER_API_KEY)
---api-url <url>   API URL (default: PAWPLACER_API_URL or https://pawplacer.com)
+--api-url <url>   API URL (default: PAWPLACER_API_URL or https://www.pawplacer.com)
 --timeout <ms>    request budget, including retries
 --json            print JSON (the default when output is piped)
 --compact         print compact JSON
@@ -317,7 +327,7 @@ pawplacer people create --file surrender.json --idempotency-key "surrender:sam-2
 | Code | Meaning |
 | ---- | ------- |
 | 0 | Success |
-| 1 | The API returned an error, or the CLI couldn't reach it |
+| 1 | The API returned an error, the CLI couldn't reach it, or the payload is invalid (for example, a pet missing required fields) |
 | 2 | Usage error: a bad flag or value, a missing key, or a missing payload |
 | 130 | You cancelled a prompt |
 

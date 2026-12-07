@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import {
+  API_VERSION,
   PawPlacerApiError,
   PawPlacerResponseValidationError,
+  PET_SPECIES,
+  type Pet,
   type PetCreateInput,
   type PetForm,
+  preparePetCreate,
   type WriteOptions,
 } from "pawplacer-sdk";
-import { CliUsageError, isNetworkError } from "./errors";
+import { CancelledError, isNetworkError } from "./errors";
 import { type Rendered, renderPetDraft, type Writable } from "./output";
 import type { ActionContext } from "./program";
 import type { PromptAdapter } from "./prompts/adapter";
@@ -21,6 +25,7 @@ const DEMO_FORM: PetForm = {
   statuses: [
     { id: "intake", name: "intake", label: "Intake", care_state: "in_care" },
   ],
+  supported_species: [...PET_SPECIES],
   fields: [
     {
       field_key: "description",
@@ -50,23 +55,10 @@ export function petExport(
   format: PetExportFormat,
   idempotencyKey: string | false = randomUUID(),
 ): Rendered {
-  const missing = [
-    "name",
-    "species",
-    "age_category",
-    "sex",
-    "size",
-    "status",
-  ].filter((key) => typeof payload[key] !== "string" || !payload[key].trim());
-  if (missing.length) {
-    throw new CliUsageError(
-      `Pet draft is missing required fields: ${missing.join(", ")}.`,
-    );
-  }
-  payload = { show_public: false, ...payload };
-  if (format === "json") return { view: "json", value: payload };
+  const body = preparePetCreate(payload as unknown as PetCreateInput);
+  if (format === "json") return { view: "json", value: body };
 
-  const body = JSON.stringify(payload, null, 2);
+  const json = JSON.stringify(body, null, 2);
   const url = new URL("api/pets", `${apiUrl.replace(/\/+$/, "")}/`).href;
   const value =
     format === "curl"
@@ -74,21 +66,25 @@ export function petExport(
           `curl --fail-with-body -X POST ${shellQuote(url)}`,
           '-H "x-api-key: $PAWPLACER_API_KEY"',
           "-H 'Content-Type: application/json'",
-          "-H 'X-Api-Version: 2.1.0'",
+          `-H 'X-Api-Version: ${API_VERSION}'`,
           ...(idempotencyKey
             ? [`-H ${shellQuote(`Idempotency-Key: ${idempotencyKey}`)}`]
             : []),
-          `--data-binary ${shellQuote(body)}`,
-        ].join(" " + "\\" + "\n  ")
+          `--data-binary ${shellQuote(json)}`,
+        ].join(" \\\n  ")
       : [
           'import { PawPlacerClient } from "pawplacer-sdk";',
-          "const pawplacer = new PawPlacerClient({ apiUrl: " +
-            JSON.stringify(apiUrl) +
-            " });",
-          `const pet = await pawplacer.pets.create(${body}, { idempotencyKey: ${JSON.stringify(idempotencyKey)} });`,
+          `const pawplacer = new PawPlacerClient({ apiUrl: ${JSON.stringify(apiUrl)} });`,
+          `const pet = await pawplacer.pets.create(${json}, { idempotencyKey: ${JSON.stringify(idempotencyKey)} });`,
         ].join("\n");
 
   return { view: "text", value };
+}
+
+export interface PetDraft {
+  exportFormat?: PetExportFormat;
+  form: PetForm;
+  payload: Payload;
 }
 
 export async function draftPet(
@@ -96,28 +92,20 @@ export async function draftPet(
   stderr: Writable,
   loadForm: () => Promise<PetForm>,
   apiUrl: string,
-  previewOnly: boolean,
-): Promise<{
-  form: PetForm;
-  payload: Payload;
-  exportFormat?: PetExportFormat;
-}> {
+  finish: "save" | "export",
+): Promise<PetDraft> {
   const { form, payload } = await promptForPetCreate(prompts, loadForm, () =>
     stderr.write("Loading workspace fields…\n"),
   );
 
   while (true) {
     stderr.write(
-      "\n" +
-        (form.workspace?.name ?? "Pet preview") +
-        "\n" +
-        renderPetDraft(payload, form) +
-        "\n\n",
+      `\n${form.workspace.name}\n${renderPetDraft(payload, form)}\n\n`,
     );
     const choice = await prompts.select({
       message: "Review pet",
       choices: [
-        ...(!previewOnly ? [{ name: "Save pet", value: "save" }] : []),
+        ...(finish === "save" ? [{ name: "Save pet", value: "save" }] : []),
         { name: "Edit fields", value: "edit" },
         { name: "Export JSON", value: "json" },
         { name: "Export cURL", value: "curl" },
@@ -127,11 +115,7 @@ export async function draftPet(
     });
 
     if (choice === "save") return { form, payload };
-    if (choice === "cancel") {
-      const error = new Error("Cancelled.");
-      error.name = "ExitPromptError";
-      throw error;
-    }
+    if (choice === "cancel") throw new CancelledError();
     if (choice === "edit") {
       const updates = await promptForPetUpdate(prompts, async () => form, {
         allowNoChange: true,
@@ -145,15 +129,14 @@ export async function draftPet(
         };
       }
       Object.assign(payload, updates);
-    } else if (previewOnly) {
-      return { form, payload, exportFormat: choice as PetExportFormat };
-    } else {
-      const { value } = petExport(payload, apiUrl, choice as PetExportFormat);
-      stderr.write(
-        (typeof value === "string" ? value : JSON.stringify(value, null, 2)) +
-          "\n",
-      );
+      continue;
     }
+    const exportFormat = choice as PetExportFormat;
+    if (finish === "export") return { exportFormat, form, payload };
+    const { value } = petExport(payload, apiUrl, exportFormat);
+    stderr.write(
+      `${typeof value === "string" ? value : JSON.stringify(value, null, 2)}\n`,
+    );
   }
 }
 
@@ -170,7 +153,7 @@ export async function demoPet(
     stderr,
     async () => DEMO_FORM,
     apiUrl,
-    true,
+    "export",
   );
   return petExport(payload, apiUrl, exportFormat ?? "json");
 }
@@ -179,13 +162,12 @@ export async function savePet(
   { client, deps }: ActionContext,
   payload: Payload,
   options: WriteOptions,
-  interactive: boolean,
-) {
+  confirmRetry: boolean,
+): Promise<Pet> {
   const idempotencyKey = options.idempotencyKey ?? randomUUID();
   while (true) {
     try {
       return await client.pets.create(payload as unknown as PetCreateInput, {
-        ...options,
         idempotencyKey,
       });
     } catch (error) {
@@ -197,7 +179,7 @@ export async function savePet(
       if (!uncertain || !idempotencyKey) throw error;
 
       if (
-        interactive &&
+        confirmRetry &&
         (await deps.prompts.confirm({
           message:
             "The save result could not be confirmed. Retry the same save?",
@@ -207,11 +189,25 @@ export async function savePet(
         continue;
 
       deps.stderr.write(
-        "To retry the same payload without creating a duplicate, use --idempotency-key " +
-          idempotencyKey +
-          ".\n",
+        `To retry the same payload without creating a duplicate, use --idempotency-key ${idempotencyKey}.\n`,
       );
       throw error;
     }
   }
+}
+
+export function petReceipt(
+  pet: Pet,
+  apiUrl: string,
+  form: PetForm | undefined,
+): string {
+  const summary = [
+    pet.name,
+    form?.workspace.name,
+    pet.status,
+    pet.show_public ? "Public" : "Private",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return `${summary}\n${new URL(`/pets/${encodeURIComponent(pet.id)}`, apiUrl).href}`;
 }
