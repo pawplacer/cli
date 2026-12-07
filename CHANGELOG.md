@@ -1,91 +1,64 @@
-# Changelog
+# PawPlacer CLI changelog
 
-All notable changes to `pawplacer-cli` are documented in this file.
+## [2.2.0]
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+- Enter the pet’s name while PawPlacer loads your workspace’s form. Choose from its species and active statuses, then search optional fields in one picker.
+- Review and edit a pet before saving, or export the draft as JSON, cURL, or TypeScript. After saving, see a short receipt with the pet’s profile link.
+- New pets start private. Choose **Show publicly** in the field picker to make them public.
+- `pets update --prompt` uses the form assigned to the pet and protects edits made since the form opened.
+- `pets get --include-internal` shows internal answers with a key that has **Read internal pet fields**.
+- Pet lookups show imported weights in the same format as weights entered in PawPlacer, such as `45lbs`.
+- `pawplacer guide --demo` runs through pet intake without an API key. `pawplacer doctor` shows separate timings for the pet list and the pet form.
+- Pet and application form prompts use API 2.1.0.
 
-## [Unreleased]
+### Deprecated
+
+- `pets custom-fields` and `people custom-fields`. Use `pets fields` and `people fields`.
 
 ## [2.1.0] - 2026-11-30
 
-### Added
-
-- `pets update --expected-updated-at <timestamp>` saves the update only if the pet hasn't changed since you read it. If it has, nothing is saved and the CLI prints the pet's current `updated_at`. Requires `pawplacer-sdk` 2.1.0.
+- Added `pets update --expected-updated-at <timestamp>` to protect newer edits. If the pet changed, the CLI prints its current `updated_at` without saving.
 
 ## [2.0.0] - 2026-11-25
 
+### Upgrade from 1.x
+
+- Requires Node.js 22.12 or later.
+- `--json` selects JSON output. Pass an inline payload with `--data`.
+- Removed `--stdin`. Pipe JSON into the command or use `--file -`. Without a payload flag, create and update commands prompt in a terminal and read JSON when piped.
+- Removed `pets search` and `pets status`. Use `pets list --search` and `pets list --status`.
+- Renamed `--updated-since` to `--since` and `--no-auto-idempotency-key` to `--no-idempotency-key`.
+- Removed `--retry`. Writes with an idempotency key retry automatically.
+- Removed `--no-cache` and `--force-refresh`. The CLI reads fresh data.
+- Exit codes are `2` for invalid usage, `1` for API and connection errors, and `130` for a cancelled prompt.
+
 ### Added
 
-- Tables in a terminal: lists print as tables and single records as labeled fields. Output stays JSON when piped or with `--json`.
-- `--all` on `pets list` and `people list` fetches every page.
-- `pawplacer doctor` checks your key and connection, and shows the API version, rate limit, and sample-data state.
-- A stderr reminder when the workspace still has sample data (from the API's `X-PawPlacer-Sample-Data` header). `--quiet` hides it.
-- `PAWPLACER_API_URL`, `--quiet`, and `--debug` (request logs and stack traces on stderr).
-- Prompts cover all 10 species and the `houseTrained` compatibility, accept any status your account uses, and ask volunteers for skills, interests, preferred roles, and languages.
-- In `pets update --prompt`, leaving a text or list answer blank clears that field.
-- Using a removed 1.x command or flag prints what to use instead.
+- Lists print as tables in a terminal and single records print as labeled fields. Piped output is JSON.
+- Use `pets list --all` or `people list --all` to fetch every page.
+- Run `pawplacer doctor` to check your connection, API version, rate limit, and sample-data status.
+- Set the API host with `PAWPLACER_API_URL`. Use `--quiet` to suppress notices and `--debug` for request logs and stack traces on stderr.
+- Pet prompts support all species, workspace status labels, and housetraining. Volunteer prompts include skills, interests, preferred roles, and languages.
+- Clear supported text and list fields by leaving the answer blank in `pets update --prompt`.
 
 ### Changed
 
-- **Node.js 22.12 or newer is required**, matching `pawplacer-sdk` 2.0.
-- Built on `pawplacer-sdk@^2.0.0`. API errors show the real status, code, message, field details, hint, and request ID. In 1.2.0 they came through as a bare "Request failed with status code ...".
-- Exit codes: 2 for usage errors, 1 for API and connection errors, 130 for a cancelled prompt. 1.x exited 1 for everything.
-- `--json` now switches output to JSON. Pass inline payloads with `--data`.
-- With no payload flag, `create` and `update` prompt in a terminal and read JSON from stdin when piped.
-- `--updated-since` is now `--since`, and `--no-auto-idempotency-key` is now `--no-idempotency-key`.
-- `--limit` accepts 1-100, `--since` must be a date, and `--species`, `--type`, and people `--status` must be valid values. Each is checked before any request.
-- Pet prompts no longer require `health`, and the status list matches PawPlacer's default statuses.
-- The update check covers the CLI only, runs in parallel with your command, and skips CI, non-terminal stderr, and `--quiet`.
-
-### Removed
-
-- `pets search` and `pets status`. Use `pets list --search` and `pets list --status`.
-- `--stdin`. Pipe the JSON in, or use `--file -`.
-- `--retry`. Writes with an idempotency key retry automatically.
-- `--no-cache` and `--force-refresh`. The CLI always reads fresh data.
-- The SDK version from the update notice.
+- API errors show the HTTP status, API error code, message, details, hint, and request ID when available.
+- `--limit` accepts 1–100. The CLI validates dates, species, person types, and person statuses before sending a request.
+- The background update check reports only CLI updates and skips CI, non-terminal stderr, and quiet mode.
 
 ## [1.2.0] - 2026-08-11
 
-### Added
-
-- Interactive adopter and foster application submission with contract rendering, PawPlacer pet IDs, and explicit terms acceptance from `pawplacer-sdk` 1.6.
-- People search, pet status filtering, and pet/people custom-field catalogs in the read-only `guide`.
-- Update notices when either the CLI or its installed `pawplacer-sdk` version is behind npm.
-
-### Changed
-
-- Updated the CLI dependency to `pawplacer-sdk@^1.6.0`.
-- Custom-field prompts now respect SDK-provided section/field ordering, placeholders, and `sync_to_column` metadata.
-- Person creation prompts now offer only API-supported create-time statuses.
-- CI and release checks now enforce Biome linting and formatting.
-- CI now verifies Node.js 20, 22, and 24 compatibility.
+- Submit adopter and foster applications interactively with pet IDs and accepted terms.
+- The read-only guide supports people search, pet status filtering, and form field lists.
+- Custom-field prompts follow the field order, sections, and placeholders configured in PawPlacer.
+- The CLI reports available updates for itself and its installed SDK.
 
 ## [1.1.0] - 2026-06-11
 
-### Added
+- Added `pets update <id-or-custom-id>` for partial pet updates using a PawPlacer UUID or custom ID.
 
-- `pets update <id-or-custom-id>` for partial pet updates by PawPlacer UUID or assigned `custom_id` through JSON, file, stdin, or prompt payloads.
+## [1.0.1] - 2026-06-02
 
-## [1.0.1]
-
-### Added
-
-- Initial CLI package with `pawplacer` binary.
-- JSON-first commands for pets, people, adoption fees, and contracts.
-- Interactive `pawplacer guide` for common read-only workflows.
-- Prompt-based `pets create --prompt` and `people create --prompt`.
-- Friendly colored error output with `chalk`.
-- Typecheck, test, and build scripts.
-
-### Changed
-
-- Switched from the local sibling SDK to the published `pawplacer-sdk@^1.4.0`.
-- Set the CLI Node.js engine to 22 or newer to match the published dependency tree.
-
-### Fixed
-
-- Missing API keys now fail with a direct setup message before SDK construction.
-- Create payload source errors now mention `--prompt`.
-- Removed an unused prompt dependency from the program adapter.
+- Released the `pawplacer` command with JSON output for pets, people, adoption fees, and contracts.
+- Added the read-only `pawplacer guide` and interactive prompts for creating pets and people.

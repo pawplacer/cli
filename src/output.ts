@@ -2,10 +2,11 @@ import chalk from "chalk";
 import type {
   AdoptionFeeEntry,
   ContractResponse,
-  CustomField,
+  FormField,
   PaginatedResponse,
   Person,
   Pet,
+  PetForm,
 } from "pawplacer-sdk";
 
 import { humanize, PET_SPECIES } from "./constants";
@@ -15,12 +16,14 @@ export type Writable = Pick<NodeJS.WriteStream, "write">;
 export type View =
   | "adoption-fees"
   | "contract"
-  | "custom-fields"
+  | "fields"
   | "doctor"
   | "person"
   | "person-list"
   | "pet"
-  | "pet-list";
+  | "pet-list"
+  | "json"
+  | "text";
 
 export interface OutputMode {
   compact: boolean;
@@ -29,6 +32,7 @@ export interface OutputMode {
 
 export interface Rendered {
   value: unknown;
+  summary?: string;
   view: View;
 }
 
@@ -94,13 +98,49 @@ function keyValues(entries: [string, unknown][]): string {
     .join("\n");
 }
 
-function customFieldLines(data: unknown): string {
-  if (!isRecord(data) || !Object.keys(data).length) {
-    return "";
-  }
-  return `\n\n${chalk.bold("Custom fields")}\n${keyValues(
+function fieldLines(data: unknown, heading = "Fields"): string {
+  if (!isRecord(data)) return "";
+  const rows = keyValues(
     Object.entries(data).map(([key, value]) => [humanize(key), value]),
-  )}`;
+  );
+  return rows ? `\n\n${chalk.bold(heading)}\n${rows}` : "";
+}
+
+export function renderPetDraft(
+  payload: Record<string, unknown>,
+  form: PetForm,
+): string {
+  const { custom_field_data: answers, ...fields } = payload;
+  const status = form.statuses?.find(({ id }) => id === fields.status);
+  const metadata = new Map(
+    form.fields.map((field) => [field.field_key, field]),
+  );
+  const standard = new Map(
+    form.fields.flatMap((field) =>
+      field.sync_to_column ? [[field.sync_to_column, field] as const] : [],
+    ),
+  );
+  const labelFor = (key: string, field?: FormField) => {
+    const label = field?.label ?? humanize(key);
+    return field?.internal_only ? `${label} (Internal only)` : label;
+  };
+  return keyValues([
+    ...Object.entries({
+      ...fields,
+      status: status?.label ?? fields.status,
+    }).map(([key, value]): [string, unknown] => [
+      key === "show_public"
+        ? "Show publicly"
+        : labelFor(key, standard.get(key)),
+      value,
+    ]),
+    ...Object.entries(isRecord(answers) ? answers : {}).map(
+      ([key, value]): [string, unknown] => [
+        labelFor(key, metadata.get(key)),
+        value,
+      ],
+    ),
+  ]);
 }
 
 function pageFooter(page: Partial<PaginatedResponse<unknown>>, noun: string) {
@@ -193,7 +233,7 @@ function renderPet(pet: Pet): string {
     ["Photos", pet.image_urls?.length || undefined],
     ["Description", pet.description],
     ["Updated", pet.updated_at],
-  ])}${customFieldLines(pet.custom_field_data)}`;
+  ])}${fieldLines(pet.custom_field_data)}${fieldLines(pet.internal_custom_field_data, "Internal fields")}`;
 }
 
 function renderPerson(person: Person): string {
@@ -218,21 +258,22 @@ function renderPerson(person: Person): string {
     ["Languages", person.languages],
     ["Tags", person.tags],
     ["Updated", person.updated_at],
-  ])}${customFieldLines(person.custom_field_data)}${application}`;
+  ])}${fieldLines(person.custom_field_data)}${application}`;
 }
 
-function renderCustomFields(fields: CustomField[]): string {
+function renderFields(fields: FormField[]): string {
   if (!fields.length) {
-    return chalk.gray("No custom fields.");
+    return chalk.gray("No fields.");
   }
   return table(
-    ["Key", "Label", "Type", "Required", "Section"],
+    ["Key", "Label", "Type", "Required", "Section", "Visibility"],
     fields.map((field) => [
       field.field_key,
       field.label,
       field.field_type,
       field.required ? "Yes" : "",
       field.section ?? "",
+      field.hidden ? "Hidden" : field.internal_only ? "Internal only" : "",
     ]),
   );
 }
@@ -265,6 +306,10 @@ export interface DoctorReport {
   apiVersion?: string;
   cliVersion: string;
   petsVisible: number;
+  formResponseTimeMs?: number;
+  formError?: string;
+  formRequestId?: string;
+  workspace?: string;
   rateLimit?: { limit: number; remaining: number; reset: number };
   requestId?: string;
   responseTimeMs: number;
@@ -281,9 +326,18 @@ function renderDoctor(report: DoctorReport): string {
   return `${chalk.green("✓ Your API key works.")}\n\n${keyValues([
     ["API URL", report.apiUrl],
     ["API key", report.apiKey],
-    ["API version", report.apiVersion],
-    ["Response time", `${report.responseTimeMs} ms`],
-    ["Pets visible", report.petsVisible],
+    ["Server API contract", report.apiVersion],
+    ["Workspace", report.workspace],
+    ["Pets list response time", `${report.responseTimeMs} ms`],
+    [
+      "Pet form response time",
+      report.formResponseTimeMs === undefined
+        ? undefined
+        : `${report.formResponseTimeMs} ms`,
+    ],
+    ["Pet form error", report.formError],
+    ["Pet form request ID", report.formRequestId],
+    ["Pets accessible to this key", report.petsVisible],
     [
       "Sample data",
       report.sampleData
@@ -307,14 +361,18 @@ function renderHuman(view: View, value: unknown): string {
       return renderPet(value as Pet);
     case "person":
       return renderPerson(value as Person);
-    case "custom-fields":
-      return renderCustomFields(value as CustomField[]);
+    case "fields":
+      return renderFields(value as FormField[]);
     case "adoption-fees":
       return renderAdoptionFees(value as AdoptionFeeEntry[]);
     case "contract":
       return renderContract(value as ContractResponse);
     case "doctor":
       return renderDoctor(value as DoctorReport);
+    case "json":
+      return JSON.stringify(value, null, 2);
+    case "text":
+      return String(value);
   }
 }
 
@@ -323,11 +381,11 @@ export function writeResult(
   mode: OutputMode,
   result: Rendered,
 ): void {
-  if (mode.json) {
+  if ((mode.json || result.view === "json") && result.view !== "text") {
     stdout.write(
       `${JSON.stringify(result.value, null, mode.compact ? 0 : 2)}\n`,
     );
     return;
   }
-  stdout.write(`${renderHuman(result.view, result.value)}\n`);
+  stdout.write(`${result.summary ?? renderHuman(result.view, result.value)}\n`);
 }

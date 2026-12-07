@@ -1,5 +1,10 @@
 import chalk from "chalk";
-import type { ContractType, PersonType } from "pawplacer-sdk";
+import type {
+  ApplicationFormSettings,
+  ContractType,
+  PersonForm,
+  PersonType,
+} from "pawplacer-sdk";
 
 import {
   choicesFrom,
@@ -18,7 +23,6 @@ import {
   promptForCustomFieldsPayload,
 } from "./custom-fields";
 
-const MAX_APPLICATION_PETS = 5;
 const VOLUNTEER_LIST_FIELDS = [
   ["skills", "Skills"],
   ["interests", "Interests"],
@@ -28,7 +32,7 @@ const VOLUNTEER_LIST_FIELDS = [
 
 export interface PersonPromptDeps {
   loadContract: (type: ContractType) => Promise<unknown>;
-  loadCustomFields: (type: PersonType) => Promise<unknown>;
+  loadForm: (type: PersonType) => Promise<PersonForm>;
   stderr: Writable;
 }
 
@@ -40,7 +44,31 @@ async function promptForApplication(
   prompts: PromptAdapter,
   type: "adopter" | "foster",
   deps: PersonPromptDeps,
+  form: ApplicationFormSettings,
 ) {
+  const petIds = splitList(
+    await prompts.input({
+      message:
+        form.max_pets === 1
+          ? "PawPlacer pet ID"
+          : `PawPlacer pet IDs, comma-separated (up to ${form.max_pets})`,
+      required: true,
+    }),
+  ).map((id) => id.toLowerCase());
+  if (petIds.length < 1 || petIds.length > form.max_pets) {
+    throw new CliUsageError(
+      form.max_pets === 1
+        ? "This form accepts one pet ID."
+        : `This form accepts up to ${form.max_pets} pet IDs.`,
+    );
+  }
+  if (new Set(petIds).size !== petIds.length) {
+    throw new CliUsageError("Application pet IDs must be unique.");
+  }
+
+  const application = { pet_ids: petIds, template_id: form.template_id };
+  if (!form.terms_required) return application;
+
   const contract = await deps.loadContract(type);
   const content = isRecord(contract) ? optionLabel(contract.content) : "";
   if (!content) {
@@ -51,31 +79,17 @@ async function promptForApplication(
   deps.stderr.write(
     `\n${chalk.bold(`${humanize(type)} contract`)}\n${content}\n\n`,
   );
-
-  const petIds = splitList(
-    await prompts.input({
-      message: `PawPlacer pet IDs, comma-separated (1-${MAX_APPLICATION_PETS})`,
-      required: true,
-    }),
-  );
-  if (petIds.length < 1 || petIds.length > MAX_APPLICATION_PETS) {
-    throw new CliUsageError(
-      `Applications need between 1 and ${MAX_APPLICATION_PETS} pet IDs.`,
-    );
-  }
-  if (new Set(petIds).size !== petIds.length) {
-    throw new CliUsageError("Application pet IDs must be unique.");
-  }
-  const termsAccepted = await prompts.confirm({
-    message: `Did the applicant accept the ${type} contract shown above?`,
-    default: false,
-  });
-  if (!termsAccepted) {
+  if (
+    !(await prompts.confirm({
+      message: `Did the applicant accept the ${type} contract shown above?`,
+      default: false,
+    }))
+  ) {
     throw new CliUsageError(
       "The applicant has to accept the contract before the application is submitted.",
     );
   }
-  return { pet_ids: petIds, terms_accepted: true };
+  return { ...application, terms_accepted: true };
 }
 
 export async function promptForPersonCreate(
@@ -86,10 +100,8 @@ export async function promptForPersonCreate(
     message: "Person type",
     choices: personTypeChoices(),
   });
-  const customFields = normalizeCustomFields(
-    await deps.loadCustomFields(type),
-    isPersonColumnField,
-  );
+  const form = await deps.loadForm(type);
+  const customFields = normalizeCustomFields(form.fields, isPersonColumnField);
   const payload: Record<string, unknown> = {
     type,
     name: (await prompts.input({ message: "Name", required: true })).trim(),
@@ -106,16 +118,23 @@ export async function promptForPersonCreate(
     }
   }
 
-  const isApplication =
+  const settings = form.application;
+  if (
     (type === "adopter" || type === "foster") &&
+    settings?.enabled &&
+    settings.pet_selection_enabled &&
     (await prompts.confirm({
       message: "Submit this person as an application for specific pets?",
       default: false,
-    }));
-
-  if (isApplication) {
+    }))
+  ) {
     payload.status = "pending";
-    payload.application = await promptForApplication(prompts, type, deps);
+    payload.application = await promptForApplication(
+      prompts,
+      type,
+      deps,
+      settings,
+    );
   } else {
     payload.status = await prompts.select({
       message: "Status",
