@@ -3,33 +3,43 @@ import process from "node:process";
 import { format } from "node:util";
 
 import chalk from "chalk";
-import { Command, Option } from "commander";
+import {
+  Argument,
+  Command,
+  Help,
+  InvalidArgumentError,
+  Option,
+} from "commander";
 import {
   DEFAULT_API_URL,
-  PawPlacerApiError,
+  type FormField,
   PawPlacerClient,
   PERSON_STATUSES,
   PERSON_TYPES,
   PET_SPECIES,
-  type PersonListParams,
+  type PersonStatus,
   type PersonType,
-  type PetForm,
-  type PetListParams,
-  SDK_VERSION,
+  type PetSpecies,
   type WriteOptions,
 } from "pawplacer-sdk";
 
 import packageJson from "../package.json";
-import { CliUsageError } from "./errors";
+import type {
+  ActionContext,
+  GlobalOptions,
+  ProgramDeps,
+  ResolvedDeps,
+} from "./context";
+import { doctor } from "./doctor";
+import {
+  API_KEY_SETUP,
+  CliUsageError,
+  exitCodeFor,
+  formatError,
+} from "./errors";
 import { runGuide } from "./guide";
 import { assertNoRemovedUsage } from "./migration";
-import {
-  type DoctorReport,
-  type OutputMode,
-  type Rendered,
-  type Writable,
-  writeResult,
-} from "./output";
+import { type OutputMode, type Rendered, writeResult } from "./output";
 import {
   type PayloadOptions,
   promptsForPayload,
@@ -40,52 +50,39 @@ import {
   demoPet,
   draftPet,
   PET_EXPORT_FORMATS,
-  type PetDraft,
   type PetExportFormat,
   petExport,
   petReceipt,
+  previewPet,
   savePet,
 } from "./pet-create";
-import { defaultPrompts, type PromptAdapter } from "./prompts/adapter";
+import { defaultPrompts } from "./prompts/adapter";
 import { promptForPersonCreate } from "./prompts/person";
 import { promptForPetUpdate } from "./prompts/pet";
+import { optionalString } from "./values";
 
 const MAX_PAGE_SIZE = 100;
 const SAMPLE_DATA_NOTICE =
   "Note: this workspace still has sample data, so results include sample records. Keep or clear it in Settings > Danger Zone before syncing anything live.";
+const SINCE_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:$|T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$)/;
 
-export interface ProgramDeps {
-  env?: NodeJS.ProcessEnv;
-  interactive?: boolean;
-  prompts?: PromptAdapter;
-  readFile?: (path: string, encoding: BufferEncoding) => Promise<string>;
-  readStdin?: () => Promise<string>;
-  stderr?: Writable;
-  stdout?: Writable;
-  stdoutIsTTY?: boolean;
-}
-
-type ResolvedDeps = Required<ProgramDeps>;
-
-export interface GlobalOptions {
-  apiKey?: string;
-  apiUrl?: string;
-  compact?: boolean;
-  debug?: boolean;
-  json?: boolean;
-  quiet?: boolean;
-  timeout?: string;
-}
-
-interface ListOptions {
+interface PageOptions {
   all?: boolean;
   limit?: string;
   offset?: string;
   search?: string;
   since?: string;
-  species?: string;
+}
+
+interface PetListOptions extends PageOptions {
+  species?: PetSpecies;
   status?: string;
-  type?: string;
+}
+
+interface PersonListOptions extends PageOptions {
+  status?: PersonStatus;
+  type: PersonType;
 }
 
 interface WriteCommandOptions extends PayloadOptions {
@@ -101,18 +98,7 @@ interface PetUpdateCommandOptions extends WriteCommandOptions {
   expectedUpdatedAt?: string;
 }
 
-export interface ActionContext {
-  apiKey: string;
-  client: PawPlacerClient;
-  command: Command;
-  deps: ResolvedDeps;
-  globals: GlobalOptions;
-}
-
-function optionalString(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
-}
+type Handler = (context: ActionContext) => Promise<Rendered>;
 
 function parseInteger(
   value: string | undefined,
@@ -134,28 +120,30 @@ function parseInteger(
   return parsed;
 }
 
+function isApiTimestamp(value: string): boolean {
+  const match = SINCE_PATTERN.exec(value);
+  if (!match) return false;
+  const [year, month, day] = match.slice(1, 4).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day &&
+    !Number.isNaN(Date.parse(value))
+  );
+}
+
 function parseSince(value: string | undefined): string | undefined {
   const since = optionalString(value);
-  if (since && Number.isNaN(Date.parse(since))) {
+  if (since && !isApiTimestamp(since)) {
     throw new CliUsageError(
-      "--since must be an ISO date or timestamp, like 2026-11-01 or 2026-11-01T12:00:00Z.",
+      "--since must be a date like 2026-11-01, or a time with a UTC offset like 2026-11-01T12:00:00Z or 2026-11-01T12:00:00-05:00.",
     );
   }
   return since;
 }
 
-function optionalOneOf<T extends string>(
-  value: string | undefined,
-  allowed: readonly T[],
-  name: string,
-): T | undefined {
-  const trimmed = optionalString(value);
-  if (trimmed === undefined) return undefined;
-  if ((allowed as readonly string[]).includes(trimmed)) return trimmed as T;
-  throw new CliUsageError(`${name} must be one of: ${allowed.join(", ")}.`);
-}
-
-function petListParams(options: ListOptions): PetListParams {
+function pageParams(options: PageOptions) {
   return {
     limit: parseInteger(options.limit, "--limit", {
       min: 1,
@@ -163,22 +151,6 @@ function petListParams(options: ListOptions): PetListParams {
     }),
     offset: parseInteger(options.offset, "--offset", { min: 0 }),
     search: optionalString(options.search),
-    species: optionalOneOf(options.species, PET_SPECIES, "--species"),
-    status: optionalString(options.status),
-    updated_since: parseSince(options.since),
-  };
-}
-
-function personListParams(options: ListOptions): PersonListParams {
-  return {
-    type: options.type as PersonType,
-    limit: parseInteger(options.limit, "--limit", {
-      min: 1,
-      max: MAX_PAGE_SIZE,
-    }),
-    offset: parseInteger(options.offset, "--offset", { min: 0 }),
-    search: optionalString(options.search),
-    status: optionalOneOf(options.status, PERSON_STATUSES, "--status"),
     updated_since: parseSince(options.since),
   };
 }
@@ -190,6 +162,20 @@ function writeOptions(options: WriteCommandOptions): WriteOptions {
         ? false
         : optionalString(options.idempotencyKey),
   };
+}
+
+function nonBlank(message: string) {
+  return (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) throw new InvalidArgumentError(message);
+    return trimmed;
+  };
+}
+
+function petIdArgument(name: string) {
+  return new Argument(name, "pet UUID or your custom_id").argParser(
+    nonBlank("Give a pet UUID or custom_id."),
+  );
 }
 
 async function collectAll<T>(items: AsyncIterable<T>) {
@@ -221,20 +207,26 @@ async function defaultReadStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function keyPreview(apiKey: string): string {
-  const [identifier] = apiKey.split(".");
-  return identifier && identifier !== apiKey ? `${identifier}.***` : "***";
-}
-
-export function resolveApiUrl(
-  globals: GlobalOptions,
-  env: NodeJS.ProcessEnv,
-): string {
+function apiUrlSetting(globals: GlobalOptions, env: NodeJS.ProcessEnv) {
   return (
     optionalString(globals.apiUrl) ??
     optionalString(env.PAWPLACER_API_URL) ??
     DEFAULT_API_URL
   );
+}
+
+function resolveApiUrl(globals: GlobalOptions, env: NodeJS.ProcessEnv): string {
+  const apiUrl = apiUrlSetting(globals, env);
+  const protocol = URL.canParse(apiUrl) ? new URL(apiUrl).protocol : "";
+  if (protocol !== "http:" && protocol !== "https:") {
+    const source = optionalString(globals.apiUrl)
+      ? "--api-url"
+      : "PAWPLACER_API_URL";
+    throw new CliUsageError(
+      `${source} must be a full URL, like ${DEFAULT_API_URL}.`,
+    );
+  }
+  return apiUrl;
 }
 
 async function resolveApiKey(
@@ -255,29 +247,7 @@ async function resolveApiKey(
       return prompted;
     }
   }
-  throw new CliUsageError(
-    "No API key. Set PAWPLACER_API_KEY or pass --api-key. Create a key in PawPlacer under Settings > SDK/API.",
-  );
-}
-
-async function createClient(
-  globals: GlobalOptions,
-  deps: ResolvedDeps,
-): Promise<{ apiKey: string; client: PawPlacerClient }> {
-  const apiKey = await resolveApiKey(globals, deps);
-  if (globals.debug) {
-    console.debug = (...args: unknown[]) => {
-      deps.stderr.write(`${chalk.gray(format(...args))}\n`);
-    };
-  }
-  const client = new PawPlacerClient({
-    apiKey,
-    apiUrl: resolveApiUrl(globals, deps.env),
-    totalTimeout: parseInteger(globals.timeout, "--timeout", { min: 1 }),
-    cache: { enabled: false },
-    debug: globals.debug === true,
-  });
-  return { apiKey, client };
+  throw new CliUsageError(`No API key. ${API_KEY_SETUP}`);
 }
 
 function outputMode(globals: GlobalOptions, deps: ResolvedDeps): OutputMode {
@@ -288,19 +258,48 @@ function outputMode(globals: GlobalOptions, deps: ResolvedDeps): OutputMode {
   };
 }
 
-type Handler = (context: ActionContext) => Promise<Rendered>;
+async function actionContext(
+  deps: ResolvedDeps,
+  command: Command,
+): Promise<ActionContext> {
+  const globals = command.optsWithGlobals<GlobalOptions>();
+  const apiUrl = resolveApiUrl(globals, deps.env);
+  const totalTimeout = parseInteger(globals.timeout, "--timeout", { min: 1 });
+  const apiKey = await resolveApiKey(globals, deps);
+  if (globals.debug) {
+    console.debug = (...args: unknown[]) => {
+      deps.stderr.write(`${chalk.gray(format(...args))}\n`);
+    };
+  }
+  const client = new PawPlacerClient({
+    apiKey,
+    apiUrl,
+    totalTimeout,
+    cache: { enabled: false },
+    debug: globals.debug === true,
+  });
+  return {
+    apiKey,
+    apiUrl,
+    client,
+    command,
+    deps,
+    globals,
+    output: outputMode(globals, deps),
+  };
+}
 
 async function runAction(
   deps: ResolvedDeps,
   command: Command,
   handler: Handler,
 ): Promise<void> {
-  const globals = command.optsWithGlobals<GlobalOptions>();
-  const { apiKey, client } = await createClient(globals, deps);
-  const result = await handler({ apiKey, client, command, deps, globals });
-  writeResult(deps.stdout, outputMode(globals, deps), result);
-  const sampleData = result.sampleData ?? client.lastResponseMeta.sampleData;
-  if (!result.summary && !globals.quiet && sampleData) {
+  const context = await actionContext(deps, command);
+  const result = await handler(context);
+  writeResult(deps.stdout, context.output, result);
+  const sampleData =
+    result.sampleData ?? context.client.lastResponseMeta.sampleData;
+  if (!result.summary && !context.globals.quiet && sampleData) {
     deps.stderr.write(`${chalk.yellow(SAMPLE_DATA_NOTICE)}\n`);
   }
 }
@@ -315,26 +314,41 @@ function writeWithoutClient(
 }
 
 function action(deps: ResolvedDeps, handler: Handler) {
-  return (...args: unknown[]) => {
-    const command = args.at(-1);
-    if (!(command instanceof Command)) {
-      throw new CliUsageError("Unable to resolve command context.");
-    }
-    return runAction(deps, command, handler);
+  return function (this: Command) {
+    return runAction(deps, this, handler);
   };
+}
+
+async function fieldsForLabels(
+  { client, output }: ActionContext,
+  answers: (Record<string, unknown> | undefined)[],
+  loadForm: () => Promise<{ fields: FormField[] }>,
+): Promise<Pick<Rendered, "fields" | "sampleData">> {
+  const sampleData = client.lastResponseMeta.sampleData === true;
+  if (output.json || answers.every((data) => !Object.keys(data ?? {}).length)) {
+    return { sampleData };
+  }
+  const fields = await loadForm().then(
+    (form) => form.fields,
+    () => undefined,
+  );
+  return { fields, sampleData };
 }
 
 function addListOptions(command: Command): Command {
   return command
-    .option("--status <status>", "only records with this status")
     .option("--search <query>", "only records matching this text")
-    .option("--since <date>", "only records updated since an ISO date or time")
+    .option(
+      "--since <date>",
+      "only records updated since a date (2026-11-01) or a time with a UTC offset (2026-11-01T12:00:00Z)",
+    )
     .option("--limit <n>", `records per page, 1-${MAX_PAGE_SIZE} (default 20)`)
     .option("--offset <n>", "records to skip")
     .option("--all", "fetch every page");
 }
 
 function addWriteOptions(command: Command): Command {
+  const keyFlags = new Set<string>();
   return command
     .option("--data <json>", "the JSON payload, inline")
     .option("--file <path>", "read the JSON payload from a file; - for stdin")
@@ -344,6 +358,15 @@ function addWriteOptions(command: Command): Command {
       "stable key so a retried or repeated run writes only once",
     )
     .option("--no-idempotency-key", "send no idempotency key")
+    .on("option:idempotency-key", () => keyFlags.add("key"))
+    .on("option:no-idempotency-key", () => keyFlags.add("none"))
+    .hook("preAction", () => {
+      if (keyFlags.size > 1) {
+        throw new CliUsageError(
+          "Use --idempotency-key or --no-idempotency-key, not both.",
+        );
+      }
+    })
     .addHelpText(
       "after",
       "\nWith no payload flag, the CLI prompts in a terminal and reads JSON from stdin when piped.",
@@ -355,61 +378,13 @@ const typeOption = (description = "person type") =>
     .choices(PERSON_TYPES)
     .makeOptionMandatory();
 
-async function doctor({
-  apiKey,
-  client,
-  deps,
-  globals,
-}: ActionContext): Promise<Rendered> {
-  const started = Date.now();
-  const page = await client.pets.list({ limit: 1 });
-  const meta = client.lastResponseMeta;
-  const responseTimeMs = Date.now() - started;
-  const formStarted = Date.now();
-  const formCheck = await client.pets.getForm().then(
-    (form) => ({
-      workspace: form.workspace.name,
-      formRequestId: client.lastResponseMeta.requestId,
-    }),
-    (error: unknown) => ({
-      formError: error instanceof Error ? error.message : String(error),
-      formRequestId:
-        error instanceof PawPlacerApiError ? error.requestId : undefined,
-    }),
-  );
-  const formResponseTimeMs = Date.now() - formStarted;
-  const report: DoctorReport = {
-    apiKey: keyPreview(apiKey),
-    apiUrl: resolveApiUrl(globals, deps.env),
-    apiVersion: meta.apiVersion,
-    cliVersion: packageJson.version,
-    petsVisible: page.total,
-    rateLimit: meta.rateLimit,
-    requestId: meta.requestId,
-    responseTimeMs,
-    formResponseTimeMs,
-    ...formCheck,
-    sampleData: meta.sampleData === true,
-    sdkVersion: SDK_VERSION,
-  };
-  return { view: "doctor", value: report, sampleData: report.sampleData };
-}
+const baseHelp = new Help();
 
-export function createProgram(deps: ProgramDeps = {}): Command {
-  const resolved: ResolvedDeps = {
-    env: deps.env ?? process.env,
-    interactive: deps.interactive ?? process.stdin.isTTY === true,
-    prompts: deps.prompts ?? defaultPrompts(),
-    readFile: deps.readFile ?? readFile,
-    readStdin: deps.readStdin ?? defaultReadStdin,
-    stderr: deps.stderr ?? process.stderr,
-    stdout: deps.stdout ?? process.stdout,
-    stdoutIsTTY: deps.stdoutIsTTY ?? process.stdout.isTTY === true,
-  };
+function createProgram(deps: ResolvedDeps): Command {
   const payloadDeps = {
-    interactive: resolved.interactive,
-    readFile: resolved.readFile,
-    readStdin: resolved.readStdin,
+    interactive: deps.interactive,
+    readFile: deps.readFile,
+    readStdin: deps.readStdin,
   };
 
   const program = new Command();
@@ -419,9 +394,15 @@ export function createProgram(deps: ProgramDeps = {}): Command {
     .version(packageJson.version)
     .exitOverride()
     .configureOutput({
-      writeOut: (text) => resolved.stdout.write(text),
-      writeErr: (text) => resolved.stderr.write(text),
+      writeOut: (text) => deps.stdout.write(text),
+      writeErr: (text) => deps.stderr.write(text),
       outputError: (text, write) => write(chalk.red(text)),
+    })
+    .configureHelp({
+      optionDescription: (option) => {
+        const description = baseHelp.optionDescription(option);
+        return option.mandatory ? `${description} (required)` : description;
+      },
     })
     .showHelpAfterError("(run with --help for usage)")
     .option("--api-key <key>", "API key (default: PAWPLACER_API_KEY)")
@@ -443,11 +424,20 @@ export function createProgram(deps: ProgramDeps = {}): Command {
     pets
       .command("list")
       .description("List pets")
-      .option("--species <species>", "only this species"),
+      .option("--status <status>", "only pets with this status")
+      .addOption(
+        new Option("--species <species>", "only this species").choices(
+          PET_SPECIES,
+        ),
+      ),
   ).action(
-    action(resolved, async ({ client, command }) => {
-      const options = command.opts<ListOptions>();
-      const params = petListParams(options);
+    action(deps, async ({ client, command }) => {
+      const options = command.opts<PetListOptions>();
+      const params = {
+        ...pageParams(options),
+        species: options.species,
+        status: optionalString(options.status),
+      };
       return {
         view: "pet-list",
         value: options.all
@@ -459,16 +449,25 @@ export function createProgram(deps: ProgramDeps = {}): Command {
   pets
     .command("get")
     .description("Show one pet")
-    .argument("<id-or-custom-id>", "pet UUID or your custom_id")
+    .addArgument(petIdArgument("<id-or-custom-id>"))
     .option("--include-internal", "read internal fields with a permitted key")
     .action(
-      action(resolved, async ({ client, command }) => ({
-        view: "pet",
-        value: await client.pets.get(command.args[0] ?? "", {
+      action(deps, async (context) => {
+        const { client, command } = context;
+        const pet = await client.pets.get(command.processedArgs[0], {
           includeInternal: command.opts<{ includeInternal?: boolean }>()
             .includeInternal,
-        }),
-      })),
+        });
+        return {
+          view: "pet",
+          value: pet,
+          ...(await fieldsForLabels(
+            context,
+            [pet.custom_field_data, pet.internal_custom_field_data],
+            () => client.pets.getForm(pet.id),
+          )),
+        };
+      }),
     );
   addWriteOptions(pets.command("create").description("Create a pet"))
     .option("--dry-run", "build or preview the payload without writing")
@@ -482,50 +481,62 @@ export function createProgram(deps: ProgramDeps = {}): Command {
         throw new CliUsageError("--format requires --dry-run.");
       }
       const { idempotencyKey } = writeOptions(options);
-      if (options.dryRun && !promptsForPayload(options, payloadDeps)) {
+      const prompting = promptsForPayload(options, payloadDeps);
+      if (options.dryRun && !prompting) {
         const globals = command.optsWithGlobals<GlobalOptions>();
         return writeWithoutClient(
-          resolved,
+          deps,
           command,
           petExport(
             await readJsonPayload(options, payloadDeps),
-            resolveApiUrl(globals, resolved.env),
+            resolveApiUrl(globals, deps.env),
             options.format ?? "json",
             idempotencyKey,
           ),
         );
       }
-      return runAction(resolved, command, async (context) => {
-        const apiUrl = resolveApiUrl(context.globals, resolved.env);
-        let draft: PetDraft | undefined;
-        const payload = await readPayload(options, payloadDeps, async () => {
-          draft = await draftPet(
-            resolved.prompts,
-            resolved.stderr,
-            () => context.client.pets.getForm(),
-            apiUrl,
-            options.dryRun ? "export" : "save",
-          );
-          return draft.payload;
-        });
-        if (options.dryRun) {
-          return petExport(
-            payload,
-            apiUrl,
-            options.format ?? draft?.exportFormat ?? "json",
+      if (options.dryRun) {
+        return runAction(deps, command, ({ apiUrl, client }) =>
+          previewPet(
+            {
+              apiUrl,
+              loadForm: () => client.pets.getForm(),
+              prompts: deps.prompts,
+              stderr: deps.stderr,
+            },
+            options.format,
             idempotencyKey,
-          );
-        }
-        const pet = await savePet(
-          context,
-          payload,
-          { idempotencyKey },
-          draft !== undefined,
+          ),
         );
+      }
+      if (!prompting) {
+        return runAction(deps, command, async (context) => {
+          const payload = await readJsonPayload(options, payloadDeps);
+          const pet = await savePet(
+            context,
+            payload,
+            { idempotencyKey },
+            false,
+          );
+          return {
+            view: "pet",
+            value: pet,
+            summary: petReceipt(pet, context.apiUrl),
+          };
+        });
+      }
+      return runAction(deps, command, async (context) => {
+        const { form, payload } = await draftPet({
+          apiUrl: context.apiUrl,
+          loadForm: () => context.client.pets.getForm(),
+          prompts: deps.prompts,
+          stderr: deps.stderr,
+        });
+        const pet = await savePet(context, payload, { idempotencyKey }, true);
         return {
           view: "pet",
           value: pet,
-          summary: petReceipt(pet, apiUrl, draft?.form),
+          summary: petReceipt(pet, context.apiUrl, form),
         };
       });
     });
@@ -533,57 +544,69 @@ export function createProgram(deps: ProgramDeps = {}): Command {
     pets
       .command("update")
       .description("Update a pet; empty strings and [] clear fields")
-      .argument("<id-or-custom-id>", "pet UUID or your custom_id")
-      .option(
-        "--expected-updated-at <timestamp>",
-        "the pet's updated_at from your last read; refuses the update if the pet changed since",
+      .addArgument(petIdArgument("<id-or-custom-id>"))
+      .addOption(
+        new Option(
+          "--expected-updated-at <timestamp>",
+          "the pet's updated_at from your last read; refuses the update if the pet changed since",
+        ).argParser(
+          nonBlank(
+            "Give the pet's updated_at from your last read, or leave the option out.",
+          ),
+        ),
       ),
   ).action(
-    action(resolved, async ({ client, command }) => {
+    action(deps, async ({ client, command }) => {
       const options = command.opts<PetUpdateCommandOptions>();
-      const identifier = command.args[0] ?? "";
-      let record: PetForm["record"];
+      const identifier: string = command.processedArgs[0];
+      let expectedUpdatedAt = options.expectedUpdatedAt;
+      let id = identifier;
       const payload = await readPayload(options, payloadDeps, async () => {
         const form = await client.pets.getForm(identifier);
-        record = form.record;
-        return promptForPetUpdate(resolved.prompts, async () => form, {
-          species: record?.species ?? undefined,
-        });
+        id = form.record.id;
+        expectedUpdatedAt ??= form.record.updated_at;
+        const pet = await client.pets.get(id);
+        return promptForPetUpdate(deps.prompts, form, { current: { ...pet } });
       });
       return {
         view: "pet",
-        value: await client.pets.update(
-          record?.id ?? identifier,
-          payload as never,
-          {
-            ...writeOptions(options),
-            expectedUpdatedAt:
-              optionalString(options.expectedUpdatedAt) ??
-              record?.updated_at ??
-              undefined,
-          },
-        ),
+        value: await client.pets.update(id, payload as never, {
+          ...writeOptions(options),
+          expectedUpdatedAt,
+        }),
       };
     }),
   );
   pets
     .command("form")
     .description("Show your pet form: statuses, species, and fields")
-    .argument("[id-or-custom-id]", "show the form assigned to this pet")
+    .addArgument(petIdArgument("[id-or-custom-id]"))
     .action(
-      action(resolved, async ({ client, command }) => ({
+      action(deps, async ({ client, command }) => ({
         view: "pet-form",
-        value: await client.pets.getForm(command.args[0]),
+        value: await client.pets.getForm(command.processedArgs[0]),
       })),
     );
 
   const people = program.command("people").description("Work with people");
   addListOptions(
-    people.command("list").description("List people").addOption(typeOption()),
+    people
+      .command("list")
+      .description("List people")
+      .addOption(typeOption())
+      .addOption(
+        new Option("--status <status>", "only people with this status").choices(
+          PERSON_STATUSES,
+        ),
+      ),
   ).action(
-    action(resolved, async ({ client, command }) => {
-      const options = command.opts<ListOptions>();
-      const params = personListParams(options);
+    action(deps, async ({ client, command }) => {
+      const options = command.opts<PersonListOptions>();
+      const params = {
+        ...pageParams(options),
+        status: options.status,
+        type: options.type,
+      };
       return {
         view: "person-list",
         value: options.all
@@ -595,29 +618,38 @@ export function createProgram(deps: ProgramDeps = {}): Command {
   people
     .command("get")
     .description("Show one person")
-    .argument("<id>", "person UUID")
+    .addArgument(
+      new Argument("<id>", "person UUID").argParser(
+        nonBlank("Give a person UUID."),
+      ),
+    )
     .addOption(typeOption())
     .action(
-      action(resolved, async ({ client, command }) => ({
-        view: "person",
-        value: await client.people.get(
-          command.args[0] ?? "",
-          command.opts<{ type: PersonType }>().type,
-        ),
-      })),
+      action(deps, async (context) => {
+        const { client, command } = context;
+        const { type } = command.opts<{ type: PersonType }>();
+        const person = await client.people.get(command.processedArgs[0], type);
+        return {
+          view: "person",
+          value: person,
+          ...(await fieldsForLabels(context, [person.custom_field_data], () =>
+            client.people.getForm(type),
+          )),
+        };
+      }),
     );
   addWriteOptions(
     people
       .command("create")
       .description("Create an adopter, foster, surrender, or volunteer"),
   ).action(
-    action(resolved, async ({ client, command }) => {
+    action(deps, async ({ client, command }) => {
       const options = command.opts<WriteCommandOptions>();
       const payload = await readPayload(options, payloadDeps, () =>
-        promptForPersonCreate(resolved.prompts, {
+        promptForPersonCreate(deps.prompts, {
           loadContract: (type) => client.contracts.get(type),
           loadForm: (type) => client.people.getForm(type),
-          stderr: resolved.stderr,
+          stderr: deps.stderr,
         }),
       );
       return {
@@ -634,7 +666,7 @@ export function createProgram(deps: ProgramDeps = {}): Command {
     .description("Show the form and application settings for a person type")
     .addOption(typeOption())
     .action(
-      action(resolved, async ({ client, command }) => ({
+      action(deps, async ({ client, command }) => ({
         view: "person-form",
         value: await client.people.getForm(
           command.opts<{ type: PersonType }>().type,
@@ -646,7 +678,7 @@ export function createProgram(deps: ProgramDeps = {}): Command {
     .command("adoption-fees")
     .description("Show your adoption fee rules")
     .action(
-      action(resolved, async ({ client }) => ({
+      action(deps, async ({ client }) => ({
         view: "adoption-fees",
         value: await client.adoptionFees.get(),
       })),
@@ -657,7 +689,7 @@ export function createProgram(deps: ProgramDeps = {}): Command {
     .description("Show a contract's terms")
     .addOption(typeOption("contract type"))
     .action(
-      action(resolved, async ({ client, command }) => ({
+      action(deps, async ({ client, command }) => ({
         view: "contract",
         value: await client.contracts.get(
           command.opts<{ type: PersonType }>().type,
@@ -668,7 +700,7 @@ export function createProgram(deps: ProgramDeps = {}): Command {
   program
     .command("doctor")
     .description("Check your API key, connection, and sample-data state")
-    .action(action(resolved, doctor));
+    .action(action(deps, doctor));
 
   program
     .command("guide")
@@ -678,35 +710,81 @@ export function createProgram(deps: ProgramDeps = {}): Command {
       "practice creating a pet without connecting to an account",
     )
     .action(async (options: { demo?: boolean }, command: Command) => {
-      if (!resolved.interactive) {
+      if (!deps.interactive) {
         throw new CliUsageError("guide needs an interactive terminal.");
       }
       if (!options.demo) {
-        return runAction(resolved, command, (context) =>
-          runGuide(context, doctor),
-        );
+        return runAction(deps, command, runGuide);
       }
       const globals = command.optsWithGlobals<GlobalOptions>();
       return writeWithoutClient(
-        resolved,
+        deps,
         command,
         await demoPet(
-          resolved.prompts,
-          resolved.stderr,
-          resolveApiUrl(globals, resolved.env),
+          deps.prompts,
+          deps.stderr,
+          resolveApiUrl(globals, deps.env),
         ),
       );
+    });
+
+  program
+    .command("help")
+    .description("display help for command")
+    .argument("[command...]", "the command to show help for")
+    .action((names: string[]) => {
+      let target = program;
+      for (const name of names) {
+        const next = target.commands.find((command) => command.name() === name);
+        if (!next) return target.error(`error: unknown command '${name}'`);
+        target = next;
+      }
+      target.help();
     });
 
   return program;
 }
 
-export async function runProgram(
+export async function runCli(
   argv: string[],
   deps: ProgramDeps = {},
-): Promise<Command> {
-  assertNoRemovedUsage(argv.slice(2));
-  const program = createProgram(deps);
-  await program.parseAsync(argv);
-  return program;
+): Promise<number> {
+  const resolved: ResolvedDeps = {
+    env: deps.env ?? process.env,
+    interactive: deps.interactive ?? process.stdin.isTTY === true,
+    prompts: deps.prompts ?? defaultPrompts(),
+    readFile: deps.readFile ?? readFile,
+    readStdin: deps.readStdin ?? defaultReadStdin,
+    stderr: deps.stderr ?? process.stderr,
+    stdout: deps.stdout ?? process.stdout,
+    stdoutIsTTY: deps.stdoutIsTTY ?? process.stdout.isTTY === true,
+  };
+  const program = createProgram(resolved);
+  const { updateCheck } = deps;
+  let notice: Promise<string | undefined> | undefined;
+  if (updateCheck) {
+    program.hook("preSubcommand", () => {
+      if (!program.opts<GlobalOptions>().quiet) notice = updateCheck();
+    });
+  }
+  try {
+    assertNoRemovedUsage(argv.slice(2));
+    await program.parseAsync(argv);
+    return 0;
+  } catch (error) {
+    const globals = program.opts<GlobalOptions>();
+    const message = formatError(error, {
+      apiUrl: apiUrlSetting(globals, resolved.env),
+      debug: globals.debug === true,
+    });
+    if (message) {
+      resolved.stderr.write(`${message}\n`);
+    }
+    return exitCodeFor(error);
+  } finally {
+    const text = await notice;
+    if (text) {
+      resolved.stderr.write(`${text}\n`);
+    }
+  }
 }

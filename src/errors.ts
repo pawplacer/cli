@@ -6,6 +6,8 @@ import {
   PawPlacerStaleUpdateError,
 } from "pawplacer-sdk";
 
+import { isRecord } from "./values";
+
 const EXIT_CODES = {
   ok: 0,
   error: 1,
@@ -27,9 +29,11 @@ export class CancelledError extends Error {
   }
 }
 
+export const API_KEY_SETUP =
+  "Set PAWPLACER_API_KEY or pass --api-key. Create a key in PawPlacer under Settings > SDK/API.";
+
 const API_ERROR_HINTS: Record<string, string> = {
-  api_key_required:
-    "Set PAWPLACER_API_KEY or pass --api-key. Create a key in PawPlacer under Settings > SDK/API.",
+  api_key_required: API_KEY_SETUP,
   invalid_api_key:
     "Check that you copied the whole key and that it hasn't been revoked in Settings > SDK/API.",
   insufficient_scope:
@@ -67,22 +71,30 @@ export function exitCodeFor(error: unknown): number {
   return EXIT_CODES.error;
 }
 
-function formatDetails(details: unknown): string[] {
-  if (details === undefined || details === null) {
-    return [];
-  }
-  if (Array.isArray(details)) {
-    return details.map((item) =>
-      typeof item === "string" ? `  - ${item}` : `  - ${JSON.stringify(item)}`,
-    );
-  }
-  if (typeof details === "object") {
-    return Object.entries(details as Record<string, unknown>).map(
-      ([field, problem]) =>
-        `  - ${field}: ${typeof problem === "string" ? problem : JSON.stringify(problem)}`,
-    );
-  }
-  return [`  - ${String(details)}`];
+function detailText(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  const text = isRecord(detail) ? (detail.error ?? detail.message) : undefined;
+  return typeof text === "string" ? text : JSON.stringify(detail);
+}
+
+function formatDetails(details: unknown, message: string): string[] {
+  const entries: [string | undefined, unknown][] = Array.isArray(details)
+    ? details.map((detail) => [
+        isRecord(detail) && typeof detail.field === "string"
+          ? detail.field
+          : undefined,
+        detail,
+      ])
+    : isRecord(details)
+      ? Object.entries(details)
+      : details === undefined || details === null
+        ? []
+        : [[undefined, details]];
+  return entries.flatMap(([field, detail]) => {
+    const text = detailText(detail);
+    if (message.includes(text)) return [];
+    return [`  - ${field ? `${field}: ` : ""}${text}`];
+  });
 }
 
 function formatStaleUpdate(error: PawPlacerStaleUpdateError): string[] {
@@ -103,7 +115,10 @@ function formatApiError(error: PawPlacerApiError): string {
       : API_ERROR_HINTS[error.code];
   const lines = [
     `${chalk.red(`API error ${error.status}`)} ${chalk.yellow(`[${error.code}]`)} ${error.message}`,
-    ...formatDetails(error.apiError.details ?? error.apiError.errors),
+    ...formatDetails(
+      error.apiError.details ?? error.apiError.errors,
+      error.message,
+    ),
   ];
   if (error instanceof PawPlacerStaleUpdateError) {
     lines.push(...formatStaleUpdate(error));
@@ -137,9 +152,11 @@ export function formatError(
     message = `${chalk.red("Unexpected API response")}: ${error.message}`;
   } else if (isNetworkError(error)) {
     const target = options.apiUrl ?? "the PawPlacer API";
-    message = `${chalk.red(`Could not reach ${target}`)}: ${error.message}\n${chalk.gray(
-      "Hint: check your connection, or --api-url / PAWPLACER_API_URL if you set one.",
-    )}`;
+    const hint =
+      error.name === "TimeoutError"
+        ? "Hint: raise --timeout <ms>, check your connection, or check --api-url / PAWPLACER_API_URL if you set one."
+        : "Hint: check your connection, or --api-url / PAWPLACER_API_URL if you set one.";
+    message = `${chalk.red(`Could not reach ${target}`)}: ${error.message}\n${chalk.gray(hint)}`;
   } else if (error instanceof Error) {
     message = chalk.red(error.message);
   } else {

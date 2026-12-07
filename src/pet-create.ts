@@ -10,15 +10,22 @@ import {
   preparePetCreate,
   type WriteOptions,
 } from "pawplacer-sdk";
+import type { ActionContext } from "./context";
 import { CancelledError, isNetworkError } from "./errors";
 import { type Rendered, renderPetDraft, type Writable } from "./output";
-import type { ActionContext } from "./program";
 import type { PromptAdapter } from "./prompts/adapter";
 import { promptForPetCreate, promptForPetUpdate } from "./prompts/pet";
+import { isRecord } from "./values";
 
 type Payload = Record<string, unknown>;
 export const PET_EXPORT_FORMATS = ["json", "curl", "typescript"] as const;
 export type PetExportFormat = (typeof PET_EXPORT_FORMATS)[number];
+
+const EXPORT_LABELS: Record<PetExportFormat, string> = {
+  json: "Export JSON",
+  curl: "Export cURL",
+  typescript: "Export TypeScript",
+};
 
 const DEMO_FORM: PetForm = {
   workspace: { name: "PawPlacer practice workspace" },
@@ -44,6 +51,18 @@ const DEMO_FORM: PetForm = {
     },
   ],
 };
+
+export interface PetDraft {
+  form: PetForm;
+  payload: Payload;
+}
+
+export interface DraftContext {
+  apiUrl: string;
+  loadForm: () => Promise<PetForm>;
+  prompts: PromptAdapter;
+  stderr: Writable;
+}
 
 function shellQuote(value: string) {
   return `'${value.replaceAll("'", "'\"'\"'")}'`;
@@ -81,66 +100,111 @@ export function petExport(
   return { view: "text", value };
 }
 
-export interface PetDraft {
-  exportFormat?: PetExportFormat;
-  form: PetForm;
-  payload: Payload;
+function draftExport(
+  { form, payload }: PetDraft,
+  apiUrl: string,
+  format: PetExportFormat,
+  idempotencyKey?: string | false,
+): Rendered {
+  const status = form.statuses.find(({ id }) => id === payload.status);
+  return petExport(
+    status ? { ...payload, status: status.name } : payload,
+    apiUrl,
+    format,
+    idempotencyKey,
+  );
 }
 
-export async function draftPet(
-  prompts: PromptAdapter,
-  stderr: Writable,
-  loadForm: () => Promise<PetForm>,
-  apiUrl: string,
-  finish: "save" | "export",
-): Promise<PetDraft> {
-  const { form, payload } = await promptForPetCreate(prompts, loadForm, () =>
-    stderr.write("Loading workspace fields…\n"),
+function startDraft(context: DraftContext): Promise<PetDraft> {
+  return promptForPetCreate(context.prompts, context.loadForm, () =>
+    context.stderr.write("Loading workspace fields…\n"),
   );
+}
 
+async function editDraft(prompts: PromptAdapter, { form, payload }: PetDraft) {
+  const updates = await promptForPetUpdate(prompts, form, {
+    allowNoChange: true,
+    current: payload,
+  });
+  if (isRecord(updates.custom_field_data)) {
+    updates.custom_field_data = {
+      ...(isRecord(payload.custom_field_data) ? payload.custom_field_data : {}),
+      ...updates.custom_field_data,
+    };
+  }
+  Object.assign(payload, updates);
+}
+
+function review(
+  context: DraftContext,
+  draft: PetDraft,
+  formats: readonly PetExportFormat[],
+  save: true,
+): Promise<"save" | PetExportFormat>;
+function review(
+  context: DraftContext,
+  draft: PetDraft,
+  formats: readonly PetExportFormat[],
+  save: false,
+): Promise<PetExportFormat>;
+async function review(
+  { prompts, stderr }: DraftContext,
+  draft: PetDraft,
+  formats: readonly PetExportFormat[],
+  save: boolean,
+): Promise<"save" | PetExportFormat> {
   while (true) {
     stderr.write(
-      `\n${form.workspace.name}\n${renderPetDraft(payload, form)}\n\n`,
+      `\nWorkspace: ${draft.form.workspace.name}\n${renderPetDraft(draft.payload, draft.form)}\n\n`,
     );
-    const choice = await prompts.select({
+    const choice = await prompts.select<
+      "save" | "edit" | "cancel" | PetExportFormat
+    >({
       message: "Review pet",
       choices: [
-        ...(finish === "save" ? [{ name: "Save pet", value: "save" }] : []),
+        ...(save ? [{ name: "Save pet", value: "save" as const }] : []),
         { name: "Edit fields", value: "edit" },
-        { name: "Export JSON", value: "json" },
-        { name: "Export cURL", value: "curl" },
-        { name: "Export TypeScript", value: "typescript" },
+        ...formats.map((format) => ({
+          name: EXPORT_LABELS[format],
+          value: format,
+        })),
         { name: "Cancel", value: "cancel" },
       ],
     });
-
-    if (choice === "save") return { form, payload };
     if (choice === "cancel") throw new CancelledError();
-    if (choice === "edit") {
-      const updates = await promptForPetUpdate(prompts, async () => form, {
-        allowNoChange: true,
-        species:
-          typeof payload.species === "string" ? payload.species : undefined,
-      });
-      if (updates.custom_field_data) {
-        updates.custom_field_data = {
-          ...(payload.custom_field_data as Payload | undefined),
-          ...(updates.custom_field_data as Payload),
-        };
-      }
-      Object.assign(payload, updates);
-      continue;
-    }
-    const exportFormat = choice as PetExportFormat;
-    if (finish === "export") return { exportFormat, form, payload };
-    const { value } = petExport(payload, apiUrl, exportFormat);
-    stderr.write(
+    if (choice !== "edit") return choice;
+    await editDraft(prompts, draft);
+  }
+}
+
+export async function draftPet(context: DraftContext): Promise<PetDraft> {
+  const draft = await startDraft(context);
+  while (true) {
+    const choice = await review(context, draft, PET_EXPORT_FORMATS, true);
+    if (choice === "save") return draft;
+    const { value } = draftExport(draft, context.apiUrl, choice);
+    context.stderr.write(
       `${typeof value === "string" ? value : JSON.stringify(value, null, 2)}\n`,
     );
   }
 }
 
-export async function demoPet(
+export async function previewPet(
+  context: DraftContext,
+  format?: PetExportFormat,
+  idempotencyKey?: string | false,
+): Promise<Rendered> {
+  const draft = await startDraft(context);
+  const choice = await review(
+    context,
+    draft,
+    format ? [format] : PET_EXPORT_FORMATS,
+    false,
+  );
+  return draftExport(draft, context.apiUrl, choice, idempotencyKey);
+}
+
+export function demoPet(
   prompts: PromptAdapter,
   stderr: Writable,
   apiUrl: string,
@@ -148,14 +212,12 @@ export async function demoPet(
   stderr.write(
     "Practice creating a pet. This preview does not connect to a PawPlacer workspace.\n",
   );
-  const { payload, exportFormat } = await draftPet(
+  return previewPet({
+    apiUrl,
+    loadForm: async () => DEMO_FORM,
     prompts,
     stderr,
-    async () => DEMO_FORM,
-    apiUrl,
-    "export",
-  );
-  return petExport(payload, apiUrl, exportFormat ?? "json");
+  });
 }
 
 export async function savePet(
@@ -196,11 +258,7 @@ export async function savePet(
   }
 }
 
-export function petReceipt(
-  pet: Pet,
-  apiUrl: string,
-  form: PetForm | undefined,
-): string {
+export function petReceipt(pet: Pet, apiUrl: string, form?: PetForm): string {
   const summary = [
     pet.name,
     form?.workspace.name,

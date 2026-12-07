@@ -1,6 +1,6 @@
 {
   "name": "pawplacer-cli",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "Command-line interface for the PawPlacer API",
   "license": "MIT",
   "author": "PawPlacer",
@@ -50,7 +50,7 @@
     "@inquirer/prompts": "^8.5.2",
     "chalk": "^5.6.2",
     "commander": "^14.0.2",
-    "pawplacer-sdk": "^2.3.0"
+    "pawplacer-sdk": "^2.3.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.8",

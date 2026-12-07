@@ -6,7 +6,7 @@ import { PET_SPECIES, type Person, type Pet } from "pawplacer-sdk";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 
 import type { PromptAdapter } from "../src/prompts/adapter";
-import { runCli } from "../src/run";
+import { runCli } from "../src/program";
 
 chalk.level = 0;
 
@@ -180,8 +180,8 @@ export function page<T>(
 
 type Answer = unknown | ((config: Record<string, unknown>) => unknown);
 
-interface PromptConfig {
-  choices?: { value: unknown }[];
+export interface PromptConfig {
+  choices?: { name?: string; value: unknown }[];
   default?: unknown;
   message?: unknown;
 }
@@ -224,6 +224,7 @@ export interface RunOptions {
   prompts?: PromptAdapter;
   stdin?: string;
   tty?: boolean;
+  updateCheck?: () => Promise<string | undefined>;
 }
 
 export async function run(
@@ -258,6 +259,7 @@ export async function run(
       },
     },
     stdoutIsTTY: options.tty ?? false,
+    updateCheck: options.updateCheck,
   });
   return { code, json: () => JSON.parse(stdout), stderr, stdout };
 }
