@@ -6,7 +6,7 @@
     "forceConsistentCasingInFileNames": true,
     "ignoreDeprecations": "6.0",
     "isolatedModules": true,
-    "lib": ["es2022", "dom"],
+    "lib": ["es2022", "es2024.string", "dom"],
     "module": "esnext",
     "moduleResolution": "bundler",
     "outDir": "./dist",

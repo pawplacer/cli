@@ -6,3 +6,23 @@ export function optionalString(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
 }
+
+export function isTruthyEnv(value: string | undefined): boolean {
+  const trimmed = value?.trim() ?? "";
+  return trimmed !== "" && !/^(0|false|no|off)$/i.test(trimmed);
+}
+
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\"'\"'")}'`;
+}
+
+export function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
