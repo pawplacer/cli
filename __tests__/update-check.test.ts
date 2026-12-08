@@ -1,9 +1,22 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import chalk from "chalk";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startUpdateCheck, type UpdateCheckDeps } from "../src/update-check";
+import { CLI_VERSION } from "../src/version";
 
 chalk.level = 0;
+
+let cacheDir: string;
+
+beforeEach(() => {
+  cacheDir = mkdtempSync(join(tmpdir(), "pawplacer-cli-update-"));
+});
+
+afterEach(() => rmSync(cacheDir, { recursive: true, force: true }));
 
 function npmResponse(version: string) {
   return vi.fn().mockResolvedValue(
@@ -15,64 +28,49 @@ function npmResponse(version: string) {
 
 function deps(overrides: Partial<UpdateCheckDeps> = {}): UpdateCheckDeps {
   return {
-    cacheDir: "/tmp/pawplacer-cli-test",
-    currentVersion: "2.0.0",
+    cacheDir,
     env: {},
-    fetch: npmResponse("2.1.0"),
-    mkdir: vi.fn().mockResolvedValue(undefined),
+    fetch: npmResponse("99.0.0"),
     now: () => 10_000,
-    readFile: vi.fn().mockRejectedValue(new Error("no cache")),
-    stderrIsTTY: true,
-    writeFile: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
 
 describe("update check", () => {
-  it("returns a notice when npm has a newer CLI", async () => {
-    const options = deps();
-    const notice = await startUpdateCheck(options);
+  it("returns a notice when npm has a newer CLI, and caches the version", async () => {
+    const notice = await startUpdateCheck(deps());
 
-    expect(notice).toContain("pawplacer-cli 2.0.0 -> 2.1.0");
+    expect(notice).toContain(`pawplacer-cli ${CLI_VERSION} -> 99.0.0`);
     expect(notice).toContain("npm install -g pawplacer-cli@latest");
-    expect(options.writeFile).toHaveBeenCalledWith(
-      "/tmp/pawplacer-cli-test/update-check.json",
-      expect.stringContaining('"latestVersion":"2.1.0"'),
-      "utf8",
-    );
+    expect(
+      JSON.parse(readFileSync(join(cacheDir, "update-check.json"), "utf8")),
+    ).toEqual({ checkedAt: 10_000, latestVersion: "99.0.0" });
   });
 
   it("stays quiet when the CLI is current", async () => {
     expect(
-      await startUpdateCheck(deps({ fetch: npmResponse("2.0.0") })),
+      await startUpdateCheck(deps({ fetch: npmResponse(CLI_VERSION) })),
     ).toBeUndefined();
   });
 
-  it("uses the cached version inside the TTL without calling npm", async () => {
-    const fetchImpl = npmResponse("9.9.9");
-    const notice = await startUpdateCheck(
-      deps({
-        fetch: fetchImpl,
-        readFile: vi.fn().mockResolvedValue(
-          JSON.stringify({
-            checkedAt: 9_000,
-            latestVersion: "2.0.1",
-            schemaVersion: 3,
-          }),
-        ) as never,
-      }),
+  it("uses the cached version for a day without calling npm", async () => {
+    const fetchLatest = npmResponse("99.9.9");
+    writeFileSync(
+      join(cacheDir, "update-check.json"),
+      JSON.stringify({ checkedAt: 9_000, latestVersion: "99.0.1" }),
     );
 
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(notice).toContain("2.0.0 -> 2.0.1");
+    const notice = await startUpdateCheck(deps({ fetch: fetchLatest }));
+
+    expect(fetchLatest).not.toHaveBeenCalled();
+    expect(notice).toContain(`${CLI_VERSION} -> 99.0.1`);
   });
 
   it.each([
-    ["CI", { env: { CI: "true" } }],
-    ["PAWPLACER_NO_UPDATE_CHECK", { env: { PAWPLACER_NO_UPDATE_CHECK: "1" } }],
-    ["a non-terminal stderr", { stderrIsTTY: false }],
-  ])("skips the check under %s", async (_label, overrides) => {
-    const options = deps(overrides);
+    ["CI", { CI: "true" }],
+    ["PAWPLACER_NO_UPDATE_CHECK", { PAWPLACER_NO_UPDATE_CHECK: "1" }],
+  ])("skips the check under %s", async (_label, env) => {
+    const options = deps({ env });
 
     expect(await startUpdateCheck(options)).toBeUndefined();
     expect(options.fetch).not.toHaveBeenCalled();

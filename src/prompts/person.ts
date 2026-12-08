@@ -1,81 +1,36 @@
 import chalk from "chalk";
 import {
+  type AdopterCreateStatus,
   type ApplicationFormSettings,
-  type ContractResponse,
-  type FormField,
-  PERSON_CREATE_STATUSES,
+  type Contract,
+  PERSON_STATUSES,
   PERSON_TYPES,
   type PersonForm,
   type PersonType,
 } from "pawplacer-sdk";
+
 import { CliUsageError } from "../errors";
 import { choicesFrom, humanize } from "../labels";
 import type { Writable } from "../output";
-import { type PromptAdapter, splitList } from "./adapter";
+import { splitList } from "../values";
+import type { PromptAdapter } from "./adapter";
 import {
-  type FieldChoice,
-  promptableFields,
-  promptForCustomFieldsPayload,
-} from "./custom-fields";
+  type AskState,
+  askField,
+  fieldChoice,
+  promptForFields,
+} from "./fields";
 
-const VOLUNTEER_LIST_FIELDS = [
-  ["skills", "Skills"],
-  ["interests", "Interests"],
-  ["preferred_roles", "Preferred roles"],
-  ["languages", "Languages"],
-] as const;
+const ADOPTER_STATUSES = PERSON_STATUSES.filter(
+  (status): status is AdopterCreateStatus =>
+    status !== "training" && status !== "suspended",
+);
 
-const PERSON_COLUMN_NAMES = new Set([
-  "address",
-  "capacity",
-  "email",
-  "email address",
-  "foster capacity",
-  "full name",
-  "name",
-  "phone",
-  "phone number",
-  "status",
-]);
-
-export interface PersonPromptDeps {
-  loadContract: (type: PersonType) => Promise<ContractResponse>;
+interface PersonPromptDeps {
+  type?: PersonType;
+  loadContract: (type: PersonType) => Promise<Contract>;
   loadForm: (type: PersonType) => Promise<PersonForm>;
   stderr: Writable;
-}
-
-function askedSeparately(field: FormField): boolean {
-  return (
-    !!field.sync_to_column ||
-    [field.field_key, field.label].some((name) =>
-      PERSON_COLUMN_NAMES.has(humanize(name).toLowerCase()),
-    )
-  );
-}
-
-function tagsChoices(
-  prompts: PromptAdapter,
-  form: PersonForm,
-  payload: Record<string, unknown>,
-): FieldChoice[] {
-  const [field] = promptableFields(
-    form.fields.filter(({ sync_to_column }) => sync_to_column === "tag_ids"),
-  );
-  if (!field?.choices.length) return [];
-  return [
-    {
-      name: field.label,
-      value: "tags",
-      ask: async () => {
-        const tags = await prompts.checkbox({
-          message: field.label,
-          choices: field.choices,
-          pageSize: 15,
-        });
-        if (tags.length) payload.tags = tags;
-      },
-    },
-  ];
 }
 
 function applicationUnavailable(
@@ -90,7 +45,7 @@ function applicationUnavailable(
 
 async function acceptContract(
   prompts: PromptAdapter,
-  type: "adopter" | "foster",
+  type: PersonType,
   deps: PersonPromptDeps,
 ): Promise<void> {
   const content = (await deps.loadContract(type)).content.trim();
@@ -116,123 +71,123 @@ async function acceptContract(
 
 async function promptForApplication(
   prompts: PromptAdapter,
-  type: "adopter" | "foster",
+  type: PersonType,
   deps: PersonPromptDeps,
-  form: ApplicationFormSettings,
+  settings: ApplicationFormSettings,
 ) {
-  if (form.terms_required) await acceptContract(prompts, type, deps);
+  if (settings.terms_required) await acceptContract(prompts, type, deps);
   const petIds = splitList(
     await prompts.input({
       message:
-        form.max_pets === 1
+        settings.max_pets === 1
           ? "PawPlacer pet ID"
-          : `PawPlacer pet IDs, comma-separated (up to ${form.max_pets})`,
+          : `PawPlacer pet IDs, comma-separated (up to ${settings.max_pets})`,
       required: true,
     }),
   );
-  if (petIds.length > form.max_pets) {
+  if (petIds.length > settings.max_pets) {
     throw new CliUsageError(
-      form.max_pets === 1
+      settings.max_pets === 1
         ? "This form accepts one pet ID."
-        : `This form accepts up to ${form.max_pets} pet IDs.`,
+        : `This form accepts up to ${settings.max_pets} pet IDs.`,
     );
   }
   return {
     pet_ids: petIds,
-    template_id: form.template_id,
-    ...(form.terms_required && { terms_accepted: true }),
+    template_id: settings.template_id,
+    ...(settings.terms_required && { terms_accepted: true }),
   };
+}
+
+async function wantsApplication(
+  prompts: PromptAdapter,
+  type: PersonType,
+  form: PersonForm,
+  stderr: Writable,
+): Promise<ApplicationFormSettings | undefined> {
+  const settings = form.application;
+  if (!settings || (type !== "adopter" && type !== "foster")) return undefined;
+  const unavailable = applicationUnavailable(settings);
+  if (unavailable) {
+    stderr.write(
+      `${chalk.yellow(`Not asking about an application: the ${type} form ${unavailable}.`)}\n`,
+    );
+    return undefined;
+  }
+  return (await prompts.confirm({
+    message: "Submit this person as an application for specific pets?",
+    default: false,
+  }))
+    ? settings
+    : undefined;
 }
 
 export async function promptForPersonCreate(
   prompts: PromptAdapter,
   deps: PersonPromptDeps,
-): Promise<Record<string, unknown>> {
-  const type = await prompts.select({
-    message: "Person type",
-    choices: choicesFrom(PERSON_TYPES),
-  });
+): Promise<{ form: PersonForm; payload: Record<string, unknown> }> {
+  const type =
+    deps.type ??
+    (await prompts.select({
+      message: "Person type",
+      choices: choicesFrom(PERSON_TYPES),
+    }));
   const form = await deps.loadForm(type);
-  const customFields = promptableFields(
-    form.fields.filter((field) => !askedSeparately(field)),
-  );
-  const payload: Record<string, unknown> = {
-    type,
-    name: (await prompts.input({ message: "Name", required: true })).trim(),
+  const state: AskState = {
+    current: {},
+    mode: "create",
+    payload: {
+      type,
+      name: (await prompts.input({ message: "Name", required: true })).trim(),
+    },
+    prompts,
   };
-
-  for (const [field, label] of [
-    ["email", "Email"],
-    ["phone", "Phone"],
-    ["address", "Address"],
-  ] as const) {
-    const value = (await prompts.input({ message: label })).trim();
-    if (value) {
-      payload[field] = value;
-    }
+  const fields = form.fields.filter(({ key }) => key !== "name");
+  for (const field of fields.filter((f) => f.required)) {
+    await askField(field, state);
   }
 
-  const settings =
-    type === "adopter" || type === "foster" ? form.application : undefined;
-  const unavailable = settings && applicationUnavailable(settings);
-  if (unavailable) {
-    deps.stderr.write(
-      `${chalk.yellow(`Not asking about an application: the ${type} form ${unavailable}.`)}\n`,
-    );
-  }
-  if (
-    (type === "adopter" || type === "foster") &&
-    settings &&
-    !unavailable &&
-    (await prompts.confirm({
-      message: "Submit this person as an application for specific pets?",
-      default: false,
-    }))
-  ) {
-    payload.status = "pending";
-    payload.application = await promptForApplication(
+  const application = await wantsApplication(prompts, type, form, deps.stderr);
+  if (application) {
+    state.payload.status = "pending";
+    state.payload.application = await promptForApplication(
       prompts,
       type,
       deps,
-      settings,
+      application,
     );
-  } else {
-    payload.status = await prompts.select({
+  } else if (!form.fields.some(({ key }) => key === "status")) {
+    state.payload.status = await prompts.select({
       message: "Status",
       choices: choicesFrom(
-        PERSON_CREATE_STATUSES.filter(
-          (status) => type !== "adopter" || status !== "training",
-        ),
+        type === "adopter" ? ADOPTER_STATUSES : PERSON_STATUSES,
       ),
-      default: type === "adopter" ? "active" : "pending",
+      default: "pending",
     });
   }
 
-  if (type === "foster") {
-    const capacity = await prompts.number({ message: "Foster capacity" });
-    if (typeof capacity === "number" && Number.isFinite(capacity)) {
-      payload.capacity = capacity;
-    }
-  }
-
-  if (type === "volunteer") {
-    for (const [field, label] of VOLUNTEER_LIST_FIELDS) {
-      const values = splitList(
-        await prompts.input({ message: `${label}, comma-separated` }),
-      );
-      if (values.length) {
-        payload[field] = values;
-      }
-    }
-  }
-
-  const customFieldData = await promptForCustomFieldsPayload(
+  await promptForFields(
     prompts,
-    customFields,
-    payload.application ? [] : tagsChoices(prompts, form, payload),
+    fields
+      .filter(
+        (field) => !field.required && !(application && field.key === "tags"),
+      )
+      .map((field) => fieldChoice(field, state)),
+    "Add a field",
   );
-  if (Object.keys(customFieldData).length) {
-    payload.custom_field_data = customFieldData;
-  }
-  return payload;
+  return { form, payload: state.payload };
+}
+
+export async function promptForPersonChanges(
+  prompts: PromptAdapter,
+  form: PersonForm,
+  current: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const state: AskState = { current, mode: "update", payload: {}, prompts };
+  await promptForFields(
+    prompts,
+    form.fields.map((field) => fieldChoice(field, state)),
+    "Fields to change",
+  );
+  return state.payload;
 }

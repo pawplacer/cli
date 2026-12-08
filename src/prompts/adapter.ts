@@ -1,3 +1,5 @@
+import process from "node:process";
+
 import {
   checkbox,
   confirm,
@@ -18,11 +20,29 @@ export interface PromptAdapter {
   select: typeof select;
 }
 
-export function defaultPrompts(): PromptAdapter {
-  return { checkbox, confirm, input, number, password, search, select };
+type PromptContext = Parameters<typeof select>[1];
+
+export const PROMPT_PAGE_SIZE = 14;
+
+function onStderr<Prompt>(prompt: Prompt): Prompt {
+  const call = prompt as (config: unknown, context?: PromptContext) => unknown;
+  return ((config: unknown, context?: PromptContext) =>
+    call(config, { output: process.stderr, ...context })) as Prompt;
 }
 
-export interface SearchChoice<T> {
+export function defaultPrompts(): PromptAdapter {
+  return {
+    checkbox: onStderr(checkbox),
+    confirm: onStderr(confirm),
+    input: onStderr(input),
+    number: onStderr(number),
+    password: onStderr(password),
+    search: onStderr(search),
+    select: onStderr(select),
+  };
+}
+
+interface SearchChoice<T> {
   description?: string;
   name: string;
   value: T;
@@ -35,10 +55,18 @@ export function searchChoice<T>(
     default?: T;
     message: string;
     pageSize?: number;
+    search?: boolean;
   },
 ): Promise<T> {
-  if (!prompts.search) return prompts.select(options);
   const { choices, default: defaultValue, message, pageSize } = options;
+  if (!prompts.search || options.search === false) {
+    return prompts.select({
+      choices,
+      default: defaultValue,
+      message,
+      pageSize,
+    });
+  }
   const suggested = choices.find((choice) => choice.value === defaultValue);
   const ordered = suggested
     ? [suggested, ...choices.filter((choice) => choice !== suggested)]
@@ -55,11 +83,4 @@ export function searchChoice<T>(
       });
     },
   });
-}
-
-export function splitList(value: string): string[] {
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
 }

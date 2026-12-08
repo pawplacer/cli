@@ -1,88 +1,81 @@
 # PawPlacer CLI changelog
 
-## [2.3.1] - 2026-12-07
+## [3.0.0] - 2026-12-07
 
-- `pets create` no longer asks for a size up front; it's under **Add a field**. After the name, species, age category, sex, and status, the wizard asks every field your pet form requires, then offers the rest.
-- `pets update --prompt` and **Edit fields** always offer the name, species, age category, sex, size, and status. Each answer starts with the current value: Enter keeps it, Backspace then Enter clears it. Required fields can't be cleared, and the adoption fee can now be cleared like other fields.
-- Choosing **Show publicly** makes the pet public without another question. In an edit, choosing **Make private** turns it off.
-- The review screen is titled `Workspace: <name>` and shows species, age, sex, and size the way the pickers do.
-- Exports from the wizard use the status name, such as `"status": "available"`, instead of its ID.
-- `pets create --dry-run --format <format>` in a terminal offers only that export at review.
-- `pets get` and `people get` label custom fields from the form in a terminal. JSON output is unchanged.
-- Pets take alternative names, a hold-until date, and tags, in the wizard, in `pets update --prompt`, and in JSON. Tags are picked from your workspace's tags, and **Hold until** is offered once the status is Hold or Stray. `pets get` shows alternative names and the hold date.
-- `people create` offers your workspace's tags, except with an application. It no longer offers other form fields the people API can't save, such as a volunteer start date. When the form isn't taking applications or doesn't let applicants choose pets, it says why it skipped the application question.
-- For adopter and foster applications, `people create` shows the contract before it asks for pet IDs.
-- Custom fields prompt by type: agreements ask for a yes and a required one must be accepted, and capacity and rating fields take a number. Number fields accept decimals, as does the adoption fee.
-- `pawplacer help pets list` shows help for `pets list`. Help marks `--type` as required.
-- Built on `pawplacer-sdk` 2.3.1. `size` is optional on create, and the API checks the fields your pet form requires.
-
-### Fixed
-
-- API errors print each detail as text instead of JSON and skip details the message already includes.
-- `--since` accepts only what the API accepts: a date like `2026-11-01` or a time with a UTC offset. Other values, such as `Nov 1 2026`, are a usage error.
-- These are usage errors (exit code 2) instead of API or raw errors: a blank `--expected-updated-at`, `--idempotency-key` with `--no-idempotency-key`, an unreadable `--file`, an `--api-url` or `PAWPLACER_API_URL` that isn't a URL, a blank pet or person ID, and `--species ""`.
-- A timeout suggests raising `--timeout`.
-
-## [2.3.0] - 2026-12-07
-
-- `pets form` shows your workspace's active statuses, supported species, and pet form fields. `pets form <pet-uuid-or-custom-id>` shows the form assigned to that pet. `people form --type <type>` shows a person form and its application settings.
-- `pets get` takes a pet's `custom_id` as well as its UUID.
-- The save receipt shows the pet's status instead of a Pets section, and `Public` instead of `Public visibility enabled`.
-- `doctor` checks the pet form with the same client and timeout as the pets list.
-- `pets create --dry-run` previews the exact body a create would send and rejects the same input, such as unknown fields. An invalid payload now exits with 1, like `pets create`, instead of 2, and the error names every missing required field.
-- Sizes read `Extra small` and `Extra large` instead of `X Small` and `X Large`.
-- Built on `pawplacer-sdk` 2.3.0. Applications with more than five pets are now refused by the API rather than by the SDK.
-
-### Removed
-
-- `pets fields`, `pets custom-fields`, `people fields`, and `people custom-fields`. Use `pets form` and `people form`; their JSON is an object with the fields under `fields` instead of a bare array. The old commands print what to use instead.
-
-## [2.2.0] - 2026-12-07
-
-- Enter the pet’s name while PawPlacer loads your workspace’s form. Choose from its species and active statuses, then search optional fields in one picker.
-- Review and edit a pet before saving, or export the draft as JSON, cURL, or TypeScript. After saving, see a short receipt with the pet’s profile link.
-- New pets start private. Choose **Show publicly** in the field picker to make them public.
-- `pets update --prompt` uses the form assigned to the pet and protects edits made since the form opened.
-- `pets get --include-internal` shows internal answers with a key that has **Read internal pet fields**.
-- Pet lookups show imported weights in the same format as weights entered in PawPlacer, such as `45lbs`.
-- `pawplacer guide --demo` runs through pet intake without an API key. `pawplacer doctor` shows separate timings for the pet list and the pet form.
-- Pet and application form prompts use API 2.1.0.
-
-### Deprecated
-
-- `pets custom-fields` and `people custom-fields`. Use `pets fields` and `people fields`.
-
-## [2.1.0] - 2026-11-30
-
-- Added `pets update --expected-updated-at <timestamp>` to protect newer edits. If the pet changed, the CLI prints its current `updated_at` without saving.
-
-## [2.0.0] - 2026-11-25
+3.0.0 follows 1.x. Versions 2.0.0 through 2.3.1 were preview releases and are deprecated on npm. This entry lists every change from 1.x; it needs Node.js 22.12 or newer and is built on `pawplacer-sdk` 3.0.0.
 
 ### Upgrade from 1.x
 
-- Requires Node.js 22.12 or later.
-- `--json` selects JSON output. Pass an inline payload with `--data`.
-- Removed `--stdin`. Pipe JSON into the command or use `--file -`. Without a payload flag, create and update commands prompt in a terminal and read JSON when piped.
-- Removed `pets search` and `pets status`. Use `pets list --search` and `pets list --status`.
-- Renamed `--updated-since` to `--since` and `--no-auto-idempotency-key` to `--no-idempotency-key`.
-- Removed `--retry`. Writes with an idempotency key retry automatically.
-- Removed `--no-cache` and `--force-refresh`. The CLI reads fresh data.
-- Exit codes are `2` for invalid usage, `1` for API and connection errors, and `130` for a cancelled prompt.
+| 1.x                                                                      | 3.0                                                                                                                                                                |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| JSON on stdout for every command                                         | Tables and labeled records in a terminal, JSON when piped; `-o json` for JSON anywhere                                                                             |
+| `--json` on reads                                                        | `-o json`                                                                                                                                                          |
+| `custom_field_data` in payloads                                          | Top-level keys: workspace fields are plain keys                                                                                                                    |
+| `show_public`, `image_urls`, `age_birthday`                              | `visible_to_adopters`, `photos`, `birthday`                                                                                                                        |
+| `image_url`, `global_adoption_fee`, `adopted_on`, `primary_veterinarian` | Gone: `photos[0]`, `adoption_fee` (the pet's own fee or the rules fee), `outcome_date`, and `primary_veterinarian_id` with the vet's name as its form option label |
+| `breeds`, `colors`                                                       | `breed`, `color`                                                                                                                                                   |
+| `microchip_id` on every read                                             | Internal-only: `pets get --include-internal`, with a key that can read internal pet fields                                                                         |
+| `age_years`, `age_months` as text                                        | Whole numbers                                                                                                                                                      |
+| `""` for an unset value                                                  | `null` (`[]` for an unset list)                                                                                                                                    |
+| `xSmall`, `youngest`, `firstTimeOwners`, …                               | `x_small`, `baby`, `first_time_owners`, …                                                                                                                          |
+| `adoption-fees`: `{ "fees": [...] }`, `attribute_type` `gender`          | A list of rules; `attribute_type` `age`, `health`, `sex`, or `size`, and `attribute_value` a pet value, such as `poor`, `good`, or `great` for health              |
+| People lists with a `type` beside the data                               | `{ data, total, limit, offset, hasMore, nextCursor }`, like pets                                                                                                   |
+| `people get <id> --type <type>`                                          | `people get <id>`                                                                                                                                                  |
+| `people list --type <type>` (required)                                   | `people list`, with `--type` optional and repeatable                                                                                                               |
+| `people custom-fields --type <type>`                                     | `people form <type>`, with the fields under `fields`                                                                                                               |
+| `pets custom-fields`                                                     | `pets form`, with the fields under `fields`; `pets form <id-or-custom-id>` for the form a pet uses                                                                 |
+| `contracts --type <type>`                                                | `contract <type>`                                                                                                                                                  |
+| `pets search <query>`, `pets status <status>`                            | `pets list --search <query>`, `pets list --status <status>`                                                                                                        |
+| `--json '<payload>'` on writes                                           | `--data '<payload>'`, or `--set key=value`                                                                                                                         |
+| `--prompt`                                                               | Removed: the CLI prompts in a terminal when you give no payload                                                                                                    |
+| `--compact`                                                              | `-o ndjson`                                                                                                                                                        |
+| `--stdin`                                                                | Pipe the JSON in, or `--file -`                                                                                                                                    |
+| `--updated-since <iso>`                                                  | `--since <date>`                                                                                                                                                   |
+| `--no-auto-idempotency-key`, `--retry`                                   | Removed: every write sends an idempotency key and retries safely                                                                                                   |
+| `--no-cache`, `--force-refresh`                                          | Removed: the CLI always reads fresh data                                                                                                                           |
+| Exit code 1 for every failure                                            | 2 for usage errors and payloads that fail a check, 1 for API and connection errors, 130 for a cancelled prompt                                                     |
 
-### Added
+A removed command, flag, or `custom_field_data` payload prints what to use instead.
 
-- Lists print as tables in a terminal and single records print as labeled fields. Piped output is JSON.
-- Use `pets list --all` or `people list --all` to fetch every page.
-- Run `pawplacer doctor` to check your connection, API version, rate limit, and sample-data status.
-- Set the API host with `PAWPLACER_API_URL`. Use `--quiet` to suppress notices and `--debug` for request logs and stack traces on stderr.
-- Pet prompts support all species, workspace status labels, and housetraining. Volunteer prompts include skills, interests, preferred roles, and languages.
-- Clear supported text and list fields by leaving the answer blank in `pets update --prompt`.
+### Setup
 
-### Changed
+- `pawplacer login` takes the key from `--api-key`, stdin, or a prompt, checks it, and saves it with its API URL in `~/.config/pawplacer/credentials.json`, written readable only by you; `pawplacer logout` deletes it, and says when `PAWPLACER_API_KEY` is still set. `--api-key` and `PAWPLACER_API_KEY` still come first, the saved key is never sent to a different API URL, and the CLI warns when the saved file is readable by other users.
+- The API URL must use `https://`, apart from `localhost`, `127.0.0.1`, and `[::1]`.
+- `pawplacer doctor` names the API URL it checks, and shows where the key came from, the server's API version, the CLI and SDK versions, the rate limit, timings, and the sample-data state. When the key is refused, or the server doesn't speak API 3 yet, it still shows the masked key, its source, and the API URL.
+- `pawplacer guide` offers read-only tasks from a menu; `guide --demo` lets you practice creating a pet without an account.
+- `PAWPLACER_API_URL` or `--api-url` sets the API host, and `--timeout` the time each API call may take, retries included. Global options are listed once, in `pawplacer --help`.
+- The CLI prompts only when stdin and stderr are both terminals and `CI` isn't set.
 
-- API errors show the HTTP status, API error code, message, details, hint, and request ID when available.
-- `--limit` accepts 1–100. The CLI validates dates, species, person types, and person statuses before sending a request.
-- The background update check reports only CLI updates and skips CI, non-terminal stderr, and quiet mode.
+### Fields and values
+
+- Every field is one key, the same in output, `--set`, `--fields`, and the API. Workspace fields are plain keys beside the built-in ones.
+- Choices are stable keys such as `x_small` and `first_time_owners`. Tables and records show their labels from your form; JSON, NDJSON, and CSV keep the keys. Writes take a key or its label for every choice field.
+- `pets form` and `people form <type>` list every field with its key, label, type, whether it's required, its section, whether it's internal-only, and its options; `-o csv` and `-o ndjson` print one row per field. `people form` adds the application settings.
+
+### Reading
+
+- Lists print as tables and records as labeled fields in form order in a terminal, and as JSON when piped. `-o, --output` picks `table`, `json`, `ndjson`, or `csv`, and `--fields` keeps only the keys you name, with their labels as table headers; a key that isn't on the form is refused.
+- The pets table shows your Pet ID (`custom_id`) column; the people table shows each person's type.
+- CSV has the same columns for every record: the fields every record has, then your form's fields in form order, with a header even when nothing matches. CSV and `--fields` need your form and exit 1 when it can't load; tables fall back to keys with a warning. CSV starts any cell a spreadsheet would run as a formula with `'`, and leaves phone numbers alone.
+- `--all` reads every page by cursor, so records changing mid-run are neither skipped nor repeated. With `--all`, NDJSON and CSV print each record as its page arrives, and JSON is the full list shape. Without it, NDJSON and CSV say on stderr when more pages match.
+- `pets list` filters by `--status` (key or label) and `--species`, each repeatable, plus `--search`, `--since`, and `--public-only`, which keeps to the pets your adoption pages list. `people list` lists every type unless you give `--type`, and filters by `--status`; both are repeatable. `--limit` takes 1-100, and choices are case-insensitive.
+- `pets get` takes a UUID or your `custom_id`, with `--include-internal` for internal-only fields and `--public-only`. `people get <id>` finds a person of any type.
+- While the workspace has sample data, a reminder prints on stderr. `--quiet` hides notices.
+
+### Writing
+
+- Give a payload with `--data`, `--file`, a pipe, or `--set key=value` (`--set key:=json` for JSON values, repeatable, and on top of `--data` or `--file`; `--file -` for piped JSON). `--set` alone never reads stdin. `--set` values take their type from your form, and lists split on commas, like `breed=Poodle,Labrador Retriever`. With none of these in a terminal, the CLI prompts.
+- `pets update` changes only the fields whose value differs from the pet's, so a record you read can be sent back with one field changed, and `null` clears an optional field. The payload's `updated_at`, or `--expected-updated-at`, refuses the update if the pet changed since you read it. An update that changes nothing exits 0.
+- `--dry-run` checks a create against your form, naming every missing required field, unknown key, and value that isn't one of a field's options, including a surrender's new pets, and prints the keys the API stores for any labels you gave. On an update it shows the fields that would change, without saving. Both apply the API's rules for `status_change_notes`, `hold_until`, and an `age_category` that follows `birthday`. A dry run can't tell whether a `custom_id` is already taken; the save checks that. `--export curl` or `--export typescript` prints the request as code instead of sending it, without an API key; the TypeScript is formatted like the SDK's README and typechecks against its types.
+- The pet wizard asks the name while your form loads, then every required field, then offers the rest from one search, including **Make visible to adopters** and, once the status is Hold or Stray, **Hold until**. The people wizard asks the type's form, and for applications shows the contract before asking for pet IDs. Both end with a review: save, edit, export, or, with `--dry-run` or `--export`, **Done**. New pets start hidden from adopters. Update prompts start from the pet's current values and guard the save with its `updated_at`; Backspace, then Enter, clears a value.
+- Every write prints the saved record, labeled from your form, with the pet's profile link.
+- Every write sends an idempotency key. If a save can't be confirmed, prompted writes offer to retry with the same key, and every write prints the key to rerun with.
+
+### Errors
+
+- API errors show the status, code, message, field details, the API's hint and docs link when it sends them, and the request ID.
+- When stderr isn't a terminal, errors are one JSON line on stderr with `code`, `message`, `status`, `requestId`, `retryable`, details, a `hint`, and the idempotency key for an unconfirmed save. A bare `pawplacer` is a usage error there too.
+- A daily update check prints a notice on stderr. It skips CI, a non-terminal stderr, `--quiet`, and `PAWPLACER_NO_UPDATE_CHECK=1`, and can never fail a command.
 
 ## [1.2.0] - 2026-08-11
 

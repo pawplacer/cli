@@ -2,45 +2,54 @@ import chalk from "chalk";
 import { CommanderError } from "commander";
 import {
   PawPlacerApiError,
+  PawPlacerConnectionError,
+  PawPlacerError,
+  PawPlacerInputError,
   PawPlacerResponseValidationError,
   PawPlacerStaleUpdateError,
 } from "pawplacer-sdk";
 
-import { isRecord } from "./values";
-
-const EXIT_CODES = {
-  ok: 0,
-  error: 1,
-  usage: 2,
-  cancelled: 130,
-} as const;
+import { shellQuote } from "./values";
 
 export class CliUsageError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "CliUsageError";
-  }
+  name = "CliUsageError";
 }
 
 export class CancelledError extends Error {
+  name = "CancelledError";
+
   constructor() {
     super("Cancelled.");
-    this.name = "CancelledError";
+  }
+}
+
+export class FormUnavailableError extends Error {
+  name = "FormUnavailableError";
+
+  constructor(
+    readonly reason: unknown,
+    needs: string,
+  ) {
+    super(`Couldn't load the form that ${needs} need, so nothing was printed.`);
   }
 }
 
 export const API_KEY_SETUP =
-  "Set PAWPLACER_API_KEY or pass --api-key. Create a key in PawPlacer under Settings > SDK/API.";
+  "Run `pawplacer login`, set PAWPLACER_API_KEY, or pass --api-key. Create a key in PawPlacer under Settings > SDK/API.";
 
 const API_ERROR_HINTS: Record<string, string> = {
   api_key_required: API_KEY_SETUP,
   invalid_api_key:
-    "Check that you copied the whole key and that it hasn't been revoked in Settings > SDK/API.",
+    "Check that you copied the whole key and that it hasn't been revoked in Settings > SDK/API. `pawplacer doctor` shows which key the CLI used.",
   insufficient_scope:
-    "This key is read-only. Create a Write + read key in Settings > SDK/API for create and update commands.",
-  rate_limited:
-    "Wait for the rate-limit window to reset; run `pawplacer doctor` to see the current allowance.",
+    "This key is Read only. Create a Write + read key in Settings > SDK/API for create and update commands.",
+  rate_limited: "Wait for the rate-limit window to reset, then rerun.",
+  pet_not_found:
+    "Check the pet's UUID or custom_id, or find it with `pawplacer pets list --search <name>`.",
 };
+
+const STALE_UPDATE_HINT =
+  "Nothing was saved. Run `pawplacer pets get <id-or-custom-id>` to see the current pet, then retry with --expected-updated-at set to its updated_at.";
 
 function isPromptCancel(error: unknown): boolean {
   return (
@@ -49,122 +58,145 @@ function isPromptCancel(error: unknown): boolean {
   );
 }
 
-export function isNetworkError(error: unknown): error is Error {
+export function isUncertainSave(error: unknown): error is PawPlacerError {
   return (
-    error instanceof Error &&
-    (error.name === "TimeoutError" ||
-      error.name === "NetworkError" ||
-      (error instanceof TypeError && error.message === "fetch failed"))
+    error instanceof PawPlacerConnectionError ||
+    error instanceof PawPlacerResponseValidationError ||
+    (error instanceof PawPlacerApiError && error.status >= 500)
   );
 }
 
+function unconfirmedKey(error: unknown): string | undefined {
+  return isUncertainSave(error) ? error.idempotencyKey : undefined;
+}
+
+function rerunHint(idempotencyKey: string): string {
+  const key = /^[\w.:@%+=,/-]+$/.test(idempotencyKey)
+    ? idempotencyKey
+    : shellQuote(idempotencyKey);
+  return `The API may have saved it. To retry without saving twice, rerun with --idempotency-key ${key}.`;
+}
+
+function hintFor(error: PawPlacerError): string | undefined {
+  if (error instanceof PawPlacerStaleUpdateError) return STALE_UPDATE_HINT;
+  const key = unconfirmedKey(error);
+  if (key) return rerunHint(key);
+  if (error instanceof PawPlacerApiError) {
+    return error.hint ?? API_ERROR_HINTS[error.code];
+  }
+  return undefined;
+}
+
 export function exitCodeFor(error: unknown): number {
-  if (isPromptCancel(error)) {
-    return EXIT_CODES.cancelled;
+  if (isPromptCancel(error)) return 130;
+  if (error instanceof CommanderError) return error.exitCode === 0 ? 0 : 2;
+  if (error instanceof CliUsageError || error instanceof PawPlacerInputError) {
+    return 2;
   }
-  if (error instanceof CommanderError) {
-    return error.exitCode === 0 ? EXIT_CODES.ok : EXIT_CODES.usage;
-  }
-  if (error instanceof CliUsageError) {
-    return EXIT_CODES.usage;
-  }
-  return EXIT_CODES.error;
+  return 1;
 }
 
-function detailText(detail: unknown): string {
-  if (typeof detail === "string") return detail;
-  const text = isRecord(detail) ? (detail.error ?? detail.message) : undefined;
-  return typeof text === "string" ? text : JSON.stringify(detail);
-}
-
-function formatDetails(details: unknown, message: string): string[] {
-  const entries: [string | undefined, unknown][] = Array.isArray(details)
-    ? details.map((detail) => [
-        isRecord(detail) && typeof detail.field === "string"
-          ? detail.field
-          : undefined,
-        detail,
-      ])
-    : isRecord(details)
-      ? Object.entries(details)
-      : details === undefined || details === null
-        ? []
-        : [[undefined, details]];
-  return entries.flatMap(([field, detail]) => {
-    const text = detailText(detail);
-    if (message.includes(text)) return [];
-    return [`  - ${field ? `${field}: ` : ""}${text}`];
-  });
-}
-
-function formatStaleUpdate(error: PawPlacerStaleUpdateError): string[] {
-  return [
-    ...(error.currentUpdatedAt
-      ? [`The pet's updated_at is now ${error.currentUpdatedAt}.`]
-      : []),
-    chalk.gray(
-      "Hint: Nothing was saved. Run `pawplacer pets get <id-or-custom-id>` to see the current pet, then retry with --expected-updated-at set to its updated_at.",
-    ),
-  ];
-}
-
-function formatApiError(error: PawPlacerApiError): string {
-  const hint =
-    typeof error.apiError.hint === "string"
-      ? error.apiError.hint
-      : API_ERROR_HINTS[error.code];
+function formatApiError(error: PawPlacerApiError): string[] {
   const lines = [
     `${chalk.red(`API error ${error.status}`)} ${chalk.yellow(`[${error.code}]`)} ${error.message}`,
-    ...formatDetails(
-      error.apiError.details ?? error.apiError.errors,
-      error.message,
-    ),
+    ...error.details
+      .filter((detail) => !error.message.includes(detail.error))
+      .map((detail) => `  - ${detail.field}: ${detail.error}`),
   ];
-  if (error instanceof PawPlacerStaleUpdateError) {
-    lines.push(...formatStaleUpdate(error));
-  } else if (hint) {
-    lines.push(chalk.gray(`Hint: ${hint}`));
+  if (error instanceof PawPlacerStaleUpdateError && error.currentUpdatedAt) {
+    lines.push(`The pet's updated_at is now ${error.currentUpdatedAt}.`);
   }
+  if (error.docs) lines.push(chalk.gray(`Docs: ${error.docs}`));
   if (error.retryAfterMs !== undefined) {
     lines.push(`Retry after ${Math.ceil(error.retryAfterMs / 1000)} seconds.`);
   }
-  if (error.requestId && error.requestId !== "unknown") {
-    lines.push(chalk.gray(`Request ID: ${error.requestId}`));
+  return lines;
+}
+
+function formatConnectionError(
+  error: PawPlacerConnectionError,
+  apiUrl = "the PawPlacer API",
+): string[] {
+  const cause =
+    error.cause instanceof Error ? error.cause.message : error.message;
+  const hint =
+    error.code === "timeout"
+      ? "Raise --timeout, or check your connection and any --api-url or PAWPLACER_API_URL you set."
+      : "Check your connection and any --api-url or PAWPLACER_API_URL you set.";
+  return [
+    `${chalk.red(`Couldn't reach ${apiUrl}`)}: ${cause}`,
+    chalk.gray(`Hint: ${hint}`),
+  ];
+}
+
+function describe(error: unknown, apiUrl?: string): string[] {
+  if (error instanceof PawPlacerApiError) return formatApiError(error);
+  if (error instanceof PawPlacerResponseValidationError) {
+    return [`${chalk.red("Unexpected API response")}: ${error.message}`];
   }
-  return lines.join("\n");
+  if (error instanceof PawPlacerConnectionError) {
+    return formatConnectionError(error, apiUrl);
+  }
+  return [chalk.red(error instanceof Error ? error.message : String(error))];
 }
 
 export function formatError(
   error: unknown,
   options: { apiUrl?: string; debug?: boolean } = {},
 ): string | undefined {
-  if (isPromptCancel(error)) {
-    return chalk.gray("Cancelled.");
+  if (error instanceof CommanderError) return undefined;
+  if (isPromptCancel(error)) return chalk.gray("Cancelled.");
+  if (error instanceof FormUnavailableError) {
+    return `${chalk.red(error.message)}\n${formatError(error.reason, options)}`;
   }
-  if (error instanceof CommanderError) {
-    return undefined;
+  const lines = describe(error, options.apiUrl);
+  const hint = error instanceof PawPlacerError ? hintFor(error) : undefined;
+  if (hint) lines.push(chalk.gray(`Hint: ${hint}`));
+  if (error instanceof PawPlacerError && error.requestId) {
+    lines.push(chalk.gray(`Request ID: ${error.requestId}`));
   }
-
-  let message: string;
-  if (error instanceof PawPlacerApiError) {
-    message = formatApiError(error);
-  } else if (error instanceof PawPlacerResponseValidationError) {
-    message = `${chalk.red("Unexpected API response")}: ${error.message}`;
-  } else if (isNetworkError(error)) {
-    const target = options.apiUrl ?? "the PawPlacer API";
-    const hint =
-      error.name === "TimeoutError"
-        ? "Hint: raise --timeout <ms>, check your connection, or check --api-url / PAWPLACER_API_URL if you set one."
-        : "Hint: check your connection, or --api-url / PAWPLACER_API_URL if you set one.";
-    message = `${chalk.red(`Could not reach ${target}`)}: ${error.message}\n${chalk.gray(hint)}`;
-  } else if (error instanceof Error) {
-    message = chalk.red(error.message);
-  } else {
-    message = chalk.red(String(error));
-  }
-
   if (options.debug && error instanceof Error && error.stack) {
-    message += `\n${chalk.gray(error.stack)}`;
+    lines.push(chalk.gray(error.stack));
   }
-  return message;
+  return lines.join("\n");
+}
+
+export function errorJson(error: unknown): Record<string, unknown> {
+  if (error instanceof FormUnavailableError) {
+    const reason = errorJson(error.reason);
+    return { ...reason, message: `${error.message} ${reason.message}` };
+  }
+  if (isPromptCancel(error)) {
+    return { code: "cancelled", message: "Cancelled.", retryable: false };
+  }
+  if (error instanceof CliUsageError) {
+    return { code: "usage_error", message: error.message, retryable: false };
+  }
+  if (!(error instanceof PawPlacerError)) {
+    return {
+      code: "error",
+      message: error instanceof Error ? error.message : String(error),
+      retryable: false,
+    };
+  }
+  const api = error instanceof PawPlacerApiError ? error : undefined;
+  const fields = {
+    code: error.code,
+    message: error.message,
+    status: api?.status,
+    requestId: error.requestId,
+    retryable: error.retryable,
+    retryAfterMs: api?.retryAfterMs,
+    details: api?.details.length ? api.details : undefined,
+    hint: hintFor(error),
+    currentUpdatedAt:
+      error instanceof PawPlacerStaleUpdateError
+        ? error.currentUpdatedAt
+        : undefined,
+    docs: api?.docs,
+    idempotencyKey: unconfirmedKey(error),
+  };
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value != null),
+  );
 }
