@@ -616,7 +616,7 @@ describe("writing", () => {
     const [write] = writes();
     expect(result.code).toBe(0);
     expect(write?.headers["idempotency-key"]).toBe("pet:DOG-1");
-    expect(write?.headers["x-api-version"]).toBe("3.0.0");
+    expect(write?.headers["x-api-version"]).toBe("3.1.0");
     expect(write?.body).toEqual(JSON.parse(petJson({ favorite_toy: "Rope" })));
     expect(result.stdout).toMatch(/Status\s+Available/);
     expect(result.stdout).toMatch(/Favorite toy\s+Rope/);
@@ -1086,7 +1086,7 @@ describe("dry runs", () => {
         `curl --fail-with-body -X PATCH '${stub.url}/api/pets/DOG-2026-001' \\`,
         '  -H "X-API-Key: $PAWPLACER_API_KEY" \\',
         "  -H 'Content-Type: application/json' \\",
-        "  -H 'X-Api-Version: 3.0.0' \\",
+        "  -H 'X-Api-Version: 3.1.0' \\",
         "  -H 'Idempotency-Key: fix-weight' \\",
         `  --data-binary '{\n  "weight": null\n}'\n`,
       ].join("\n"),
@@ -1513,7 +1513,7 @@ describe("login and doctor", () => {
       "ppk_live_saved.secret",
     );
     expect(doctor.stdout).toContain(`pawplacer login (${path})`);
-    expect(doctor.stdout).toMatch(/Server API version\s+3\.0\.0/);
+    expect(doctor.stdout).toMatch(/Server API version\s+3\.1\.0/);
     expect(logout.stdout).toContain("Deleted the saved API key.");
     expect(after.code).toBe(2);
   });
@@ -1589,7 +1589,7 @@ describe("login and doctor", () => {
     expect(result.code).toBe(0);
     expect(result.json()).toMatchObject({
       apiKey: "ppk_live_test.***",
-      apiVersion: "3.0.0",
+      apiVersion: "3.1.0",
       petsVisible: 249,
       rateLimit: { limit: 2000, remaining: 1999 },
       requestId: "req-1",
@@ -2101,7 +2101,7 @@ describe("drafts", () => {
 
     expect(surrender.code).toBe(0);
     expect(surrender.stdout).toMatch(
-      /Pets\s+New cat: Biscuit · Moving abroad · high urgency\n\s+Pet 550e8400-e29b-41d4-a716-446655440001 · Moving abroad/,
+      /Pets\s+New cat: Biscuit · Intake · Moving abroad · high urgency\n\s+Pet 550e8400-e29b-41d4-a716-446655440001 · Moving abroad/,
     );
     expect(application.stdout).toMatch(
       new RegExp(`Application\\s+app-1 · pets ${PET_ID} · submitted`),

@@ -1,3 +1,4 @@
+import { PLACEMENT_FIELDS } from "pawplacer-sdk";
 import { CliUsageError } from "./errors";
 import { isListKey, normalizePayload, type RecordKind } from "./records";
 import { isRecord, splitList } from "./values";
@@ -98,11 +99,16 @@ function applyAssignments(
       continue;
     }
     const nested = keys.length > 1;
-    if (!nested) textKeys.push(key);
+    const contactField =
+      kind === "pet" &&
+      keys.length === 2 &&
+      PLACEMENT_FIELDS.some((field) => field === key);
+    const personList = contactField && isListKey("person", keys[1]);
+    if (!nested || contactField) textKeys.push(keys.join("."));
     assign(
       payload,
       keys,
-      !nested && isListKey(kind, key) ? splitList(raw) : raw,
+      personList || (!nested && isListKey(kind, key)) ? splitList(raw) : raw,
     );
   }
   return textKeys;

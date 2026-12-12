@@ -4,10 +4,16 @@ import {
   type FormOption,
   label,
   PET_SPECIES,
+  PERSON_TYPES,
+  PLACEMENT_FIELDS,
+  placementContactErrors,
+  type PawPlacerClient,
+  type PersonType,
   type PersonForm,
   type PetForm,
 } from "pawplacer-sdk";
 
+import { UUID } from "./values";
 import { CliUsageError } from "./errors";
 import { humanize } from "./labels";
 import {
@@ -35,7 +41,6 @@ type Values = Record<string, unknown>;
 type Mode = "create" | "update";
 
 const DATE = /^\d{4}-\d{2}-\d{2}/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_FIELDS: Form = { fields: [] };
 const AGE_KEYS = ["age_years", "age_months"];
 
@@ -190,7 +195,7 @@ function valueProblem(
       ([, option]) => option && !isSettable(option),
     );
     if (unsettable) {
-      return `${field.key}: ${JSON.stringify(unsettable[0])} can't be set through the API; record adoptions in PawPlacer`;
+      return `${field.key}: ${JSON.stringify(unsettable[0])} can't be set through the API`;
     }
   }
   const normalized = normalizeFor(field, value, species);
@@ -200,10 +205,7 @@ function valueProblem(
   if (field.type === "boolean" && typeof normalized !== "boolean") {
     return `${field.key} must be true or false`;
   }
-  if (
-    field.type === "date" &&
-    (typeof normalized !== "string" || !DATE.test(normalized))
-  ) {
+  if (field.type === "date" && !validDateInput(value)) {
     return `${field.key} must be a date like 2026-11-01`;
   }
   return undefined;
@@ -231,6 +233,25 @@ function keyProblem(
   { current, kind, mode, payload, schema }: Check,
 ): string | undefined {
   const field = schema.byKey.get(key);
+  if (kind === "pet") {
+    if (
+      PLACEMENT_FIELDS.some((name) => name === key) &&
+      (isRecord(value) || !field)
+    )
+      return undefined;
+    if (key === "foster_start_date" && (isRecord(payload.foster) || !field))
+      return undefined;
+  }
+  if (
+    !field &&
+    key === "outcome_date" &&
+    kind === "pet" &&
+    (isRecord(payload.adopter) || isRecord(payload.reclaim_owner))
+  ) {
+    if (!isEmpty(value) && !validDateInput(value))
+      return "outcome_date must be a date like 2026-11-01";
+    return undefined;
+  }
   if (!field && !writableWithoutForm(kind, key, payload.type)) {
     return `${key} isn't a field on this form`;
   }
@@ -265,6 +286,76 @@ function agedByBirthday(changed: Map<string, unknown>, current: Values) {
   );
 }
 
+export function placementField(
+  statusField: FormField | undefined,
+  status: unknown,
+) {
+  const option = matchOption(statusField?.options ?? [], status);
+  return option && isSettable(option) ? option.person_field : undefined;
+}
+
+function validDateInput(value: unknown) {
+  if (typeof value !== "string") return false;
+  const text = value.trim();
+  return (
+    validDay(text.slice(0, 10)) &&
+    /^(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:0\d|1[0-5])(?::?[0-5]\d)?)?)?$/.test(
+      text.slice(10),
+    )
+  );
+}
+
+export function validDay(value: string) {
+  if (!DATE.test(value) || value.startsWith("0000")) return false;
+  const time = Date.parse(value);
+  return (
+    Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
+  );
+}
+
+export async function prepareContactFields(
+  client: PawPlacerClient,
+  kind: RecordKind,
+  body: Values,
+  textKeys: readonly string[],
+  dryRun: boolean,
+) {
+  const forms = new Map<PersonType, Schema>();
+  async function prepare(pet: Values, path: string) {
+    for (const key of PLACEMENT_FIELDS) {
+      const contact = pet[key];
+      if (!isRecord(contact) || "id" in contact) continue;
+      const role = key === "reclaim_owner" ? contact.type : key;
+      const type = PERSON_TYPES.find((value) => value === role);
+      if (!type) continue;
+      const keys = Object.keys(contact).filter(
+        (k) => !writableWithoutForm("person", k, type),
+      );
+      const typed = keys.filter((k) => textKeys.includes(`${key}.${k}`));
+      if (!keys.length || (!dryRun && !typed.length)) continue;
+      const schema =
+        forms.get(type) ?? schemaOf([await client.people.getForm(type)]);
+      forms.set(type, schema);
+      typeTextValues(contact, typed, schema);
+      if (!dryRun) continue;
+      for (const name of keys) {
+        const field = schema.byKey.get(name);
+        const problem = field
+          ? valueProblem(field, contact[name], undefined)
+          : `${name} isn't on the ${type} form. Run pawplacer people form ${type} to see available fields.`;
+        if (problem) throw new CliUsageError(`${path}${key}.${problem}`);
+      }
+    }
+  }
+  if (kind === "pet") await prepare(body, "");
+  else if (dryRun && Array.isArray(body.pets)) {
+    for (const [i, link] of body.pets.entries()) {
+      if (isRecord(link) && isRecord(link.create))
+        await prepare(link.create, `pets[${i}].create.`);
+    }
+  }
+}
+
 function petRuleProblems({ current, mode, payload, schema }: Check) {
   const changed = new Map(
     mode === "create"
@@ -280,6 +371,40 @@ function petRuleProblems({ current, mode, payload, schema }: Check) {
     changed.get("status") ?? current.status,
     payload.species ?? current.species,
   );
+  const field = placementField(schema.byKey.get("status"), status);
+  if (
+    field === "adopter" &&
+    changed.has("status") &&
+    !isRecord(payload.adopter)
+  ) {
+    problems.push(
+      "Adopted needs adopter.id or both adopter.name and adopter.email",
+    );
+  }
+  for (const key of PLACEMENT_FIELDS) {
+    const person = payload[key];
+    if (!isRecord(person)) {
+      if (person != null && !schema.byKey.has(key))
+        problems.push(`${key} must be an object`);
+      continue;
+    }
+    if (field !== key || (key !== "foster" && !changed.has("status"))) {
+      problems.push(`${key} doesn't match this status change`);
+    }
+    const errors = placementContactErrors(key, person);
+    for (const [name, error] of Object.entries(errors)) {
+      problems.push(`${key}.${name} ${error}`);
+    }
+  }
+  if (
+    !isEmpty(payload.foster_start_date) &&
+    (isRecord(payload.foster) || !schema.byKey.has("foster_start_date"))
+  ) {
+    if (!isRecord(payload.foster))
+      problems.push("foster_start_date needs a foster");
+    if (!validDateInput(payload.foster_start_date))
+      problems.push("foster_start_date must be a date like 2026-11-01");
+  }
   if (
     !isEmpty(changed.get("hold_until")) &&
     !HOLD_STATUSES.includes(String(status))

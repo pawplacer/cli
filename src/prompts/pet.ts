@@ -1,6 +1,6 @@
 import type { FormField, PetForm } from "pawplacer-sdk";
 
-import { HOLD_STATUSES } from "../forms";
+import { HOLD_STATUSES, placementField } from "../forms";
 import type { PromptAdapter } from "./adapter";
 import {
   type AskState,
@@ -106,6 +106,19 @@ export async function promptForPetChanges(
         fieldChoice(field, state, offeredWhen(field, state)),
       ),
       visibilityChoice(state),
+      {
+        name: "Assign a foster",
+        value: "__assign_foster",
+        when: () =>
+          !state.payload.status &&
+          placementField(
+            form.fields.find((f) => f.key === "status"),
+            current.status,
+          ) === "foster",
+        ask: async () => {
+          state.payload.status = current.status;
+        },
+      },
     ],
     "Fields to change",
   );

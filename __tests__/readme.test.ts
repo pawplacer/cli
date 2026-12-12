@@ -8,11 +8,9 @@ const stub = useStubServer();
 const readme = readFileSync("README.md", "utf8");
 
 function blocks(language: string): { code: string; index: number }[] {
-  return [
-    ...readme.matchAll(
-      new RegExp(`^\`\`\`${language}\\n([\\s\\S]*?)^\`\`\`$`, "gm"),
-    ),
-  ].map((match) => ({ code: match[1] ?? "", index: match.index ?? 0 }));
+  return [...readme.matchAll(/^```(\w*)\n([\s\S]*?)^```$/gm)]
+    .filter((match) => match[1] === language)
+    .map((match) => ({ code: match[2] ?? "", index: match.index ?? 0 }));
 }
 
 function words(line: string): string[] {

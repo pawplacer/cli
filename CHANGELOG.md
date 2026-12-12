@@ -1,5 +1,15 @@
 # PawPlacer CLI changelog
 
+## [3.1.0] - 2026-12-12
+
+Run `pawplacer pets update DOG-42` and choose **Status** to record an adoption, assign a foster or return a pet to its owner. You can search by name or email, paste an ID or add someone new.
+
+- Choose **Assign a foster** if the pet is already in foster care.
+- In a script, pass contact fields with `--set` or in JSON. Use `--dry-run` to check the dates and contact details before saving.
+- If you change your mind about the status, the CLI clears the previous contact and date from your draft. Your other answers stay put.
+
+See the [placement commands](README.md#record-a-placement).
+
 ## [3.0.0] - 2026-12-07
 
 3.0.0 follows 1.x. Versions 2.0.0 through 2.3.1 were preview releases and are deprecated on npm. This entry lists every change from 1.x; it needs Node.js 22.12 or newer and is built on `pawplacer-sdk` 3.0.0.

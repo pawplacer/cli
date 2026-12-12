@@ -150,7 +150,14 @@ function describeLink(link: Record<string, unknown>): string {
   const pet = isRecord(link.create)
     ? `New ${humanize(String(link.create.species ?? "pet")).toLowerCase()}: ${String(link.create.name ?? "")}`
     : `Pet ${String(link.pet_id ?? "")}`;
-  return [pet, link.reason, link.urgency && `${link.urgency} urgency`]
+  return [
+    pet,
+    isRecord(link.create) &&
+      link.create.status &&
+      humanize(String(link.create.status)),
+    link.reason,
+    link.urgency && `${link.urgency} urgency`,
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -349,7 +356,13 @@ function renderPerson(person: PersonCreateResult, schema?: Schema): string {
 
 function optionSummary(field: FormField): string {
   if (field.options_by_species) return "By species";
-  return (field.options ?? []).map((option) => option.label).join(", ");
+  return (field.options ?? [])
+    .map((option) => {
+      if (!option.person_field) return option.label;
+      const required = option.person_required;
+      return `${option.label} (${option.person_field} ${required ? "required" : "optional"})`;
+    })
+    .join(", ");
 }
 
 function renderFields(fields: FormField[]): string {

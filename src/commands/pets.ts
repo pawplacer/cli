@@ -34,6 +34,7 @@ import {
 import type { Records, Rendered } from "../output";
 import { type Payload, promptsForPayload, readPayload } from "../payload";
 import { promptForPetChanges, promptForPetCreate } from "../prompts/pet";
+import { promptPlacement } from "../prompts/placement";
 import { isInternalKey } from "../records";
 import {
   action,
@@ -118,10 +119,12 @@ export async function showPetForm(
 export async function petDraft(
   deps: Pick<ResolvedDeps, "prompts" | "stderr">,
   loadForm: () => Promise<PetForm>,
+  client?: PawPlacerClient,
 ): Promise<Draft> {
   const answers = await promptForPetCreate(deps.prompts, loadForm, () =>
     deps.stderr.write("Loading workspace fields…\n"),
   );
+  await promptPlacement(deps.prompts, client, answers.form, answers.payload);
   return { kind: "pet", ...answers };
 }
 
@@ -135,8 +138,8 @@ async function createPet(
   let body: Record<string, unknown>;
   let shape: Shape;
   if (!payload) {
-    const draft = await petDraft(deps, () => client.pets.getForm());
-    const drafts = { apiUrl, deps, idempotencyKey };
+    const draft = await petDraft(deps, () => client.pets.getForm(), client);
+    const drafts = { apiUrl, deps, idempotencyKey, client };
     if (options.dryRun || options.export) {
       return rehearseDraft(drafts, draft, options.export);
     }
@@ -220,12 +223,14 @@ async function updatePet(
     body = await promptForPetChanges(deps.prompts, current.form, {
       ...current.pet,
     });
+    await promptPlacement(deps.prompts, client, current.form, body);
     shape = { schema: schemaOf([current.form]) };
   } else {
     body = payload.body;
     if (options.dryRun) current = await currentPet(client, identifier, body);
     const known = current;
     ({ shape } = await payloadShape(context, "pet", payload, {
+      dryRun: options.dryRun,
       load: async () =>
         known?.form ?? petFormFor(client, await client.pets.get(identifier)),
     }));
@@ -407,6 +412,9 @@ Examples:
         `
 Examples:
   pawplacer pets update DOG-2026-001 --set description="Loves long walks" --dry-run
+  pawplacer pets update DOG-2026-001 --set status=adopted --set adopter.name="Kai Lee" --set adopter.email=kai@example.org --set outcome_date=2026-11-01 --idempotency-key dog-2026-001-adoption-2026-11-01
+  pawplacer pets update CAT-12 --set status=fostered --set foster.id=74210a65-ae78-4ab2-b48a-3a4ec68a812f --set foster_start_date=2026-11-01 --idempotency-key cat-12-foster-2026-11-01
+  pawplacer pets update DOG-73 --set status=returned_to_owner --set reclaim_owner.name="Sam Lee" --idempotency-key dog-73-return-2026-11-02
   pawplacer pets update DOG-2026-001 --set spayed=true --set weight:=null
   pawplacer pets update DOG-2026-001 --set visible_to_adopters=true --export typescript
 

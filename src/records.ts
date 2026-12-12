@@ -1,4 +1,5 @@
 import {
+  PLACEMENT_FIELDS,
   PERSON_STATUSES,
   PERSON_TYPES,
   PET_AGE_CATEGORIES,
@@ -228,6 +229,12 @@ export function normalizePayload(
       normalizeValue(kind, key, value),
     ]),
   );
+  if (kind === "pet") {
+    for (const key of PLACEMENT_FIELDS) {
+      const person = record[key];
+      if (isRecord(person)) record[key] = normalizePayload("person", person);
+    }
+  }
   if (kind === "person" && Array.isArray(record.pets)) {
     record.pets = record.pets.map((link) =>
       isRecord(link) && isRecord(link.create)
