@@ -15,7 +15,12 @@ import {
   type WriteRequest,
   writeExport,
 } from "./exports";
-import { schemaOf, type Schema, typeTextValues } from "./forms";
+import {
+  prepareContactFields,
+  schemaOf,
+  type Schema,
+  typeTextValues,
+} from "./forms";
 import {
   isStream,
   LIST_NOUNS,
@@ -202,6 +207,13 @@ export async function payloadShape<F extends Form>(
   payload: Payload,
   { dryRun = false, load }: { dryRun?: boolean; load: () => Promise<F> },
 ): Promise<{ form?: F; shape: Shape }> {
+  await prepareContactFields(
+    context.client,
+    kind,
+    payload.body,
+    payload.textKeys,
+    dryRun,
+  );
   let form: F | undefined;
   const shape = await recordShape(
     context,
@@ -211,7 +223,11 @@ export async function payloadShape<F extends Form>(
       return [form];
     },
     {
-      typing: dryRun || payload.textKeys.some((key) => !isBuiltIn(kind, key)),
+      typing:
+        dryRun ||
+        payload.textKeys.some(
+          (key) => !key.includes(".") && !isBuiltIn(kind, key),
+        ),
     },
   );
   if (shape.schema) {

@@ -82,7 +82,10 @@ async function draftPet(
   context: DraftContext,
   loadForm: () => Promise<PetForm>,
 ): Promise<Rendered> {
-  return rehearseDraft(context, await petDraft(context.deps, loadForm));
+  return rehearseDraft(
+    context,
+    await petDraft(context.deps, loadForm, context.client),
+  );
 }
 
 async function runGuide(context: ActionContext): Promise<Rendered> {

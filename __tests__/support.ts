@@ -68,7 +68,7 @@ export function useStubServer() {
       } = stub.handler(recorded);
       if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
       res.writeHead(status, {
-        "x-api-version": "3.0.0",
+        "x-api-version": "3.1.0",
         ...(body !== undefined || rawBody !== undefined
           ? { "content-type": "application/json" }
           : {}),

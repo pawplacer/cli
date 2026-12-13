@@ -8,7 +8,7 @@ Work with your PawPlacer pets, people, adoption fees, and contracts from the ter
 npm install -g pawplacer-cli
 ```
 
-It needs Node.js 22.12 or newer.
+CLI 3.1 requires Node.js 22.12 or newer.
 
 ## Quick start
 
@@ -91,7 +91,27 @@ Max (`max.json`):
 }
 ```
 
-`--set key=value` sends text, and `--set key:=json` sends JSON such as `true`, `3`, `null`, or a list. Fields take their type from your form, so `age_years=3` sends a number, `spayed=true` a boolean, and `breed=Poodle,Labrador Retriever` a list. `--set` goes on top of `--data` or `--file`. With `--set` alone the CLI never reads stdin, so a script that leaves stdin open can't hang it; to add `--set` to piped JSON, pass `--file -`, as in `cat max.json | pawplacer pets create --file - --set status=hold`. A new pet needs `name`, `species`, `sex`, `age_category`, and `status`, plus whatever your pet form marks required, and starts hidden from adopters unless you send `visible_to_adopters: true`. A status with the Adopted role can't be set through the API: record adoptions in PawPlacer.
+`--set key=value` sends text, and `--set key:=json` sends JSON such as `true`, `3`, `null`, or a list. Fields take their type from your form, so `age_years=3` sends a number, `spayed=true` a boolean, and `breed=Poodle,Labrador Retriever` a list. `--set` goes on top of `--data` or `--file`. With `--set` alone the CLI never reads stdin, so a script that leaves stdin open can't hang it; to add `--set` to piped JSON, pass `--file -`, as in `cat max.json | pawplacer pets create --file - --set status=hold`. A new pet needs `name`, `species`, `sex`, `age_category`, and `status`, plus whatever your pet form marks required, and follows your workspace’s visibility rules. Pets in a public status are listed automatically unless the workspace controls visibility per pet. In that case, set `visible_to_adopters: true` to list a new pet.
+
+### Record a placement
+
+Run `pawplacer pets update DOG-42` and choose **Status**. Search for someone by name or email, paste their ID or enter a new contact. In a script, pass the same details with `--set`.
+
+```bash
+pawplacer pets update DOG-42 --set status=adopted --set adopter.name="Kai Lee" --set adopter.email=kai@example.org --set outcome_date=2026-11-01 --idempotency-key dog-42-adoption-2026-11-01
+pawplacer pets update CAT-12 --set status=fostered --set foster.id=74210a65-ae78-4ab2-b48a-3a4ec68a812f --set foster_start_date=2026-11-01 --idempotency-key cat-12-foster-2026-11-01
+pawplacer pets update DOG-73 --set status=returned_to_owner --set reclaim_owner.name="Sam Lee" --set reclaim_owner.phone=415-555-0138 --set outcome_date=2026-11-02 --idempotency-key dog-73-return-2026-11-02
+```
+
+**Adoption.** A name and valid email are required. Find a pending or active adopter with `pawplacer people list --type adopter --search Kai` and pass `--set adopter.id=UUID` to use their saved details. Sending a name creates a new person, even if the email matches. PawPlacer ends active foster care, takes the pet off public listings and records no payment. Handle checkout, date corrections and adoption returns in PawPlacer.
+
+**Foster care.** You can change the status first and choose **Assign a foster** later. A saved foster must be active or in training and have room. To add an active foster, pass `--set foster.name="Sam Lee"`. Run `pawplacer people form foster` to see which other fields you can send.
+
+**Return to owner.** The contact is optional. To link a saved volunteer, pass `--set reclaim_owner.type=volunteer --set reclaim_owner.id=UUID`. You can also link a surrender, foster, adopter, donor or owner. To add a new volunteer, surrender, foster or adopter, send their type and form fields.
+
+Dates default to today in your workspace. Pick a day during the current stay, no later than today. An adoption or return can't come before the current foster assignment. Use `--dry-run` to check the fields. PawPlacer checks saved contacts and capacity when you save.
+
+The same fields work on `pets create` and inside a surrender's `pets[].create`. Give each event its own key. To retry, run the same command with that key. Leave the contact out of later edits. Older forms can still store ordinary answers under the same keys.
 
 ### Update
 
@@ -136,7 +156,7 @@ In a terminal with no payload, `pets create`, `pets update`, and `people create`
 
 ### Idempotency
 
-Syncs need no key of their own: match on `custom_id`, which is unique, and update the pet you find, which changes only what differs. Every write sends an idempotency key, and the retries after timeouts, 429s, and 5xx responses reuse it, so they never save twice. Pass your own `--idempotency-key` only for one submission that may be sent again, or to rerun a save that couldn't be confirmed: the CLI prints the key, and rerunning the same command with `--idempotency-key <key>` returns the saved result instead of saving again. Prompted writes offer to retry at once. A key lasts 24 hours, and reusing it with a different payload fails with `idempotency_conflict`.
+For routine edits, match on the unique `custom_id`. A placement creates a separate record, so give each placement its own key if your job might submit it again. Every write sends an idempotency key, and the retries after timeouts, 429s, and 5xx responses reuse it, so they never save twice. Pass your own `--idempotency-key` only for one submission that may be sent again, or to rerun a save that couldn't be confirmed: the CLI prints the key, and rerunning the same command with `--idempotency-key <key>` returns the saved result instead of saving again. Prompted writes offer to retry at once. A key lasts 24 hours, and reusing it with a different payload fails with `idempotency_conflict`.
 
 ## People and applications
 

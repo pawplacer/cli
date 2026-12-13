@@ -1,4 +1,4 @@
-import type { PersonForm, PetForm } from "pawplacer-sdk";
+import { PLACEMENT_FIELDS, type PersonForm, type PetForm } from "pawplacer-sdk";
 
 import type { ActionContext } from "./context";
 import { CancelledError } from "./errors";
@@ -12,6 +12,8 @@ import { formName, schemaOf } from "./forms";
 import { type Rendered, renderRecord } from "./output";
 import { promptForPersonChanges } from "./prompts/person";
 import { promptForPetChanges } from "./prompts/pet";
+import { promptPlacement } from "./prompts/placement";
+import { isRecord } from "./values";
 
 type Values = Record<string, unknown>;
 
@@ -21,6 +23,7 @@ export type Draft =
 
 export interface DraftContext extends Pick<ActionContext, "apiUrl" | "deps"> {
   idempotencyKey?: string;
+  client?: ActionContext["client"];
 }
 
 type Choice = "save" | "edit" | "cancel" | "done" | ExportFormat;
@@ -41,13 +44,33 @@ function draftExport(
   );
 }
 
-async function edit({ deps }: DraftContext, draft: Draft): Promise<void> {
-  Object.assign(
+async function edit(
+  { deps, client }: DraftContext,
+  draft: Draft,
+): Promise<void> {
+  if (draft.kind === "person") {
+    Object.assign(
+      draft.payload,
+      await promptForPersonChanges(deps.prompts, draft.form, draft.payload),
+    );
+    return;
+  }
+  const changes = await promptForPetChanges(
+    deps.prompts,
+    draft.form,
     draft.payload,
-    draft.kind === "pet"
-      ? await promptForPetChanges(deps.prompts, draft.form, draft.payload)
-      : await promptForPersonChanges(deps.prompts, draft.form, draft.payload),
   );
+  if (changes.status && changes.status !== draft.payload.status) {
+    for (const key of PLACEMENT_FIELDS) {
+      if (!isRecord(draft.payload[key])) continue;
+      delete draft.payload[key];
+      delete draft.payload[
+        key === "foster" ? "foster_start_date" : "outcome_date"
+      ];
+    }
+  }
+  await promptPlacement(deps.prompts, client, draft.form, changes);
+  Object.assign(draft.payload, changes);
 }
 
 async function review(

@@ -1,13 +1,13 @@
 import type { FormField } from "pawplacer-sdk";
 
-import { fieldTitle, isSettable, optionsFor } from "../forms";
+import { fieldTitle, isSettable, optionsFor, validDay } from "../forms";
 import type { Choice } from "../labels";
 import { splitList } from "../values";
 import { PROMPT_PAGE_SIZE, type PromptAdapter, searchChoice } from "./adapter";
 
 const FIELDS_DONE = "__pawplacer_done__";
 const NOT_SET = "__pawplacer_not_set__";
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
 const LISTED_OPTIONS = 8;
 const SEARCH_AFTER = 10;
 
@@ -133,9 +133,7 @@ async function askText(field: FormField, state: AskState) {
       required: field.required && state.mode === "create",
       validate: date
         ? (entry: string) =>
-            !entry.trim() ||
-            DATE_PATTERN.test(entry.trim()) ||
-            "Use YYYY-MM-DD."
+            !entry.trim() || validDay(entry.trim()) || "Use YYYY-MM-DD."
         : undefined,
     })
   ).trim();

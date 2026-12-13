@@ -82,6 +82,11 @@ function hintFor(error: PawPlacerError): string | undefined {
   const key = unconfirmedKey(error);
   if (key) return rerunHint(key);
   if (error instanceof PawPlacerApiError) {
+    if (
+      error.code === "pet_adoption_flow_required" &&
+      !error.details.some((detail) => detail.field.includes(".create."))
+    )
+      return "Use --set adopter.id=UUID or --set adopter.name='Kai Lee' --set adopter.email=kai@example.org. Find IDs with pawplacer people list --type adopter --search Kai.";
     return error.hint ?? API_ERROR_HINTS[error.code];
   }
   return undefined;
