@@ -61,7 +61,8 @@ export function formName(form: PetForm | PersonForm): string {
 }
 
 export function fieldTitle(field: FormField | undefined, key: string): string {
-  const title = field?.label ?? humanize(key);
+  const label = field?.label ?? humanize(key);
+  const title = field?.deprecated ? `${label} (Deprecated)` : label;
   return field?.internal ? `${title} (Internal only)` : title;
 }
 
@@ -366,6 +367,12 @@ function petRuleProblems({ current, mode, payload, schema }: Check) {
         ]),
   );
   const problems: string[] = [];
+  if (
+    !isEmpty(changed.get("declawed")) &&
+    (payload.species ?? current.species) !== "cat"
+  ) {
+    problems.push("declawed is only available for cats");
+  }
   const status = normalizeFor(
     schema.byKey.get("status"),
     changed.get("status") ?? current.status,

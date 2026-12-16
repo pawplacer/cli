@@ -373,7 +373,7 @@ function renderFields(fields: FormField[]): string {
     ["Key", "Label", "Type", "Required", "Section", "Internal", "Options"],
     fields.map((field) => [
       field.key,
-      field.label,
+      field.deprecated ? `${field.label} (Deprecated)` : field.label,
       field.type,
       field.required ? "Yes" : "",
       field.section ?? "",

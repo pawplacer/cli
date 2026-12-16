@@ -8,7 +8,7 @@ Work with your PawPlacer pets, people, adoption fees, and contracts from the ter
 npm install -g pawplacer-cli
 ```
 
-CLI 3.1 requires Node.js 22.12 or newer.
+CLI 3.2 requires Node.js 22.12 or newer.
 
 ## Quick start
 
@@ -86,21 +86,36 @@ Max (`max.json`):
   "size": "large",
   "spayed": true,
   "status": "available",
-  "custom_id": "DOG-2026-001",
-  "visible_to_adopters": true
+  "custom_id": "DOG-2026-001"
 }
 ```
 
-`--set key=value` sends text, and `--set key:=json` sends JSON such as `true`, `3`, `null`, or a list. Fields take their type from your form, so `age_years=3` sends a number, `spayed=true` a boolean, and `breed=Poodle,Labrador Retriever` a list. `--set` goes on top of `--data` or `--file`. With `--set` alone the CLI never reads stdin, so a script that leaves stdin open can't hang it; to add `--set` to piped JSON, pass `--file -`, as in `cat max.json | pawplacer pets create --file - --set status=hold`. A new pet needs `name`, `species`, `sex`, `age_category`, and `status`, plus whatever your pet form marks required, and follows your workspace’s visibility rules. Pets in a public status are listed automatically unless the workspace controls visibility per pet. In that case, set `visible_to_adopters: true` to list a new pet.
+`--set key=value` sends text, and `--set key:=json` sends JSON such as `true`, `3`, `null`, or a list. Fields take their type from your form, so `age_years=3` sends a number, `spayed=true` a boolean, and `breed=Poodle,Labrador Retriever` a list. `--set` goes on top of `--data` or `--file`. With `--set` alone the CLI never reads stdin, so a script that leaves stdin open can't hang it; to add `--set` to piped JSON, pass `--file -`, as in `cat max.json | pawplacer pets create --file - --set status=hold`. A new pet needs `name`, `species`, `sex`, `age_category`, and `status`, plus whatever your pet form marks required, and follows your workspace’s visibility rules. Pets in a public status are listed automatically unless the workspace controls visibility per pet. In that case, new pets start hidden.
+
+### Listing answers
+
+When the pet form has **Compatibility & house training** enabled, you can edit one answer without replacing the pet's `good_with` or `bad_with` lists. Use `good_with_children`, `good_with_cats`, `good_with_dogs`, `housetrained`, `shots_current` and, for cats, `declawed`. The last two report saved answers and exclude suggestions from medical records.
+
+Answers are `true`, `false` or `null`. Both unknown and unanswered read as `null`. Omit a key to keep its answer or send `null` to clear a yes or no. Writes also accept the strings `"true"`, `"false"`, `"null"`, `"yes"`, `"no"` and `"unknown"`.
+
+Starting with 3.2, a custom question that already uses a standard key gets a suffix such as `good_with_dogs_2`. Check the form for its exact key. Earlier API versions keep the original custom keys.
+
+The `good_with` and `bad_with` lists are deprecated for standard answers. They still work for shelter-specific choices. Writing either list replaces the entire list. Check `pets form` for available keys.
+
+```bash
+pawplacer pets form DOG-42
+pawplacer pets update DOG-42 --set good_with_dogs=true --set housetrained=false
+pawplacer pets update DOG-42 --set shots_current:=null --dry-run
+```
 
 ### Record a placement
 
 Run `pawplacer pets update DOG-42` and choose **Status**. Search for someone by name or email, paste their ID or enter a new contact. In a script, pass the same details with `--set`.
 
 ```bash
-pawplacer pets update DOG-42 --set status=adopted --set adopter.name="Kai Lee" --set adopter.email=kai@example.org --set outcome_date=2026-11-01 --idempotency-key dog-42-adoption-2026-11-01
-pawplacer pets update CAT-12 --set status=fostered --set foster.id=74210a65-ae78-4ab2-b48a-3a4ec68a812f --set foster_start_date=2026-11-01 --idempotency-key cat-12-foster-2026-11-01
-pawplacer pets update DOG-73 --set status=returned_to_owner --set reclaim_owner.name="Sam Lee" --set reclaim_owner.phone=415-555-0138 --set outcome_date=2026-11-02 --idempotency-key dog-73-return-2026-11-02
+pawplacer pets update DOG-42 --set status=adopted --set adopter.name="Kai Lee" --set adopter.email=kai@example.org --set outcome_date=2026-11-01
+pawplacer pets update CAT-12 --set status=fostered --set foster.id=74210a65-ae78-4ab2-b48a-3a4ec68a812f --set foster_start_date=2026-11-01
+pawplacer pets update DOG-73 --set status=returned_to_owner --set reclaim_owner.name="Sam Lee" --set reclaim_owner.phone=415-555-0138 --set outcome_date=2026-11-02
 ```
 
 **Adoption.** A name and valid email are required. Find a pending or active adopter with `pawplacer people list --type adopter --search Kai` and pass `--set adopter.id=UUID` to use their saved details. Sending a name creates a new person, even if the email matches. PawPlacer ends active foster care, takes the pet off public listings and records no payment. Handle checkout, date corrections and adoption returns in PawPlacer.
@@ -156,7 +171,7 @@ In a terminal with no payload, `pets create`, `pets update`, and `people create`
 
 ### Idempotency
 
-For routine edits, match on the unique `custom_id`. A placement creates a separate record, so give each placement its own key if your job might submit it again. Every write sends an idempotency key, and the retries after timeouts, 429s, and 5xx responses reuse it, so they never save twice. Pass your own `--idempotency-key` only for one submission that may be sent again, or to rerun a save that couldn't be confirmed: the CLI prints the key, and rerunning the same command with `--idempotency-key <key>` returns the saved result instead of saving again. Prompted writes offer to retry at once. A key lasts 24 hours, and reusing it with a different payload fails with `idempotency_conflict`.
+The CLI generates a key for each write and reuses it on automatic retries. Separate commands get different keys. Pass your own `--idempotency-key` only for one submission that may be sent again, or to rerun a save that couldn't be confirmed: the CLI prints the key, and rerunning the same command with `--idempotency-key <key>` returns the saved result instead of saving again. Prompted writes offer to retry at once. A key lasts 24 hours, and reusing it with a different payload fails with `idempotency_conflict`.
 
 ## People and applications
 

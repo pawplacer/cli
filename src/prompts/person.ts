@@ -134,6 +134,7 @@ export async function promptForPersonCreate(
     }));
   const form = await deps.loadForm(type);
   const state: AskState = {
+    kind: "person",
     current: {},
     mode: "create",
     payload: {
@@ -183,7 +184,13 @@ export async function promptForPersonChanges(
   form: PersonForm,
   current: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-  const state: AskState = { current, mode: "update", payload: {}, prompts };
+  const state: AskState = {
+    kind: "person",
+    current,
+    mode: "update",
+    payload: {},
+    prompts,
+  };
   await promptForFields(
     prompts,
     form.fields.map((field) => fieldChoice(field, state)),

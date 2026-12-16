@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   apiHandler,
   CLEARED,
+  field,
+  petForm,
   PET_FIELDS,
   makePet,
   PET_ID,
@@ -85,6 +87,45 @@ describe("pet wizard", () => {
     expect(result.stdout).toMatch(/Visible to adopters\s+No/);
     expect(result.stdout).toContain(`Created. ${stub.url}/pets/${PET_ID}`);
   });
+
+  it.each(["dog", "cat"])(
+    "offers declaw status only for cats when creating a %s",
+    async (species) => {
+      routes({
+        "GET /api/pets/custom-fields": () => ({
+          body: petForm({
+            fields: [
+              ...PET_FIELDS,
+              field("declawed", "Declawed", "boolean"),
+              field("shots_current", "Shots current", "boolean"),
+            ],
+          }),
+        }),
+      });
+      const picks = inTurn("shots_current", "__pawplacer_done__");
+      const { prompts } = scriptedPrompts({
+        Name: "Max",
+        Species: species,
+        "Add a field": (config: PromptConfig) => {
+          expect(
+            config.choices?.some((choice) => choice.value === "declawed"),
+          ).toBe(species === "cat");
+          return picks();
+        },
+        "Shots current": "null",
+        "Review pet": "save",
+      });
+      const result = await run(stub.url, ["pets", "create"], {
+        interactive: true,
+        prompts,
+      });
+      expect(result.code).toBe(0);
+      expect(writes()[0]?.body).toMatchObject({
+        species,
+        shots_current: null,
+      });
+    },
+  );
 
   it("offers Hold until once the status is a hold, and the visibility toggle", async () => {
     stub.handler = apiHandler;
