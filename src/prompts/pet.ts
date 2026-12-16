@@ -17,6 +17,9 @@ function statusOf(state: AskState): unknown {
 }
 
 function offeredWhen(field: FormField, state: AskState) {
+  if (field.key === "declawed") {
+    return () => (state.payload.species ?? state.current.species) === "cat";
+  }
   if (field.key === "hold_until") {
     return () => HOLD_STATUSES.includes(String(statusOf(state)));
   }
@@ -70,6 +73,7 @@ export async function promptForPetCreate(
   const { form } = result;
 
   const state: AskState = {
+    kind: "pet",
     current: {},
     mode: "create",
     payload: { name },
@@ -98,7 +102,13 @@ export async function promptForPetChanges(
   form: PetForm,
   current: Values,
 ): Promise<Values> {
-  const state: AskState = { current, mode: "update", payload: {}, prompts };
+  const state: AskState = {
+    kind: "pet",
+    current,
+    mode: "update",
+    payload: {},
+    prompts,
+  };
   await promptForFields(
     prompts,
     [

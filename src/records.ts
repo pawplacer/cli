@@ -4,6 +4,7 @@ import {
   PERSON_TYPES,
   PET_AGE_CATEGORIES,
   PET_HEALTH,
+  PET_LISTING_FIELDS,
   PET_SEXES,
   PET_SIZES,
   PET_SPECIES,
@@ -79,6 +80,12 @@ const PET: Record<string, KeySpec> = {
   temperaments: labeledList,
   good_with: labeledList,
   bad_with: labeledList,
+  ...Object.fromEntries(
+    PET_LISTING_FIELDS.map((key) => [
+      key,
+      { value: "boolean" } satisfies KeySpec,
+    ]),
+  ),
   description: text,
   adoption_fee: text,
   custom_id: { value: "text", formless: true, system: true },
@@ -198,6 +205,10 @@ function choiceKey(choices: readonly string[], value: string): string {
   return choices.find((choice) => choice === wanted) ?? value;
 }
 
+export function isPetListingField(key: string): boolean {
+  return PET_LISTING_FIELDS.some((field) => field === key);
+}
+
 function normalizeValue(
   kind: RecordKind,
   key: string,
@@ -205,6 +216,17 @@ function normalizeValue(
 ): unknown {
   const spec = KEYS[kind][key];
   if (value === null || value === undefined || !spec) return value;
+  if (kind === "pet" && isPetListingField(key) && typeof value === "string") {
+    switch (value.trim().toLowerCase()) {
+      case "yes":
+        return true;
+      case "no":
+        return false;
+      case "unknown":
+      case "null":
+        return null;
+    }
+  }
   if (spec.choices && typeof value === "string") {
     return choiceKey(spec.choices, value);
   }

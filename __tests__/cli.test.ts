@@ -231,7 +231,7 @@ describe("reading pets", () => {
       /Photos\s+1 photo/,
       /Status\s+Available/,
       /Spayed\/neutered\s+Yes/,
-      /Good with\s+Kids, First-Time Owners/,
+      /Good with \(Deprecated\)\s+Kids, First-Time Owners/,
       /Favorite toy\s+Rope/,
       /Visible to adopters\s+Yes/,
     ]) {
@@ -398,6 +398,7 @@ describe("forms", () => {
     const json = await run(stub.url, ["pets", "form", "DOG-2026-001"]);
 
     expect(table.stdout).toContain("Demo Rescue pet form");
+    expect(table.stdout).toContain("Good with (Deprecated)");
     expect(table.stdout).toMatch(
       /Key\s+Label\s+Type\s+Required\s+Section\s+Internal\s+Options/,
     );
@@ -616,7 +617,7 @@ describe("writing", () => {
     const [write] = writes();
     expect(result.code).toBe(0);
     expect(write?.headers["idempotency-key"]).toBe("pet:DOG-1");
-    expect(write?.headers["x-api-version"]).toBe("3.1.0");
+    expect(write?.headers["x-api-version"]).toBe("3.2.0");
     expect(write?.body).toEqual(JSON.parse(petJson({ favorite_toy: "Rope" })));
     expect(result.stdout).toMatch(/Status\s+Available/);
     expect(result.stdout).toMatch(/Favorite toy\s+Rope/);
@@ -684,6 +685,62 @@ describe("writing", () => {
       email: "bob@example.com",
       can_provide_records: true,
     });
+  });
+
+  it("sets and clears listing answers without sending compatibility lists", async () => {
+    stub.handler = apiHandler;
+    const result = await run(stub.url, [
+      "pets",
+      "update",
+      "DOG-2026-001",
+      "--set",
+      "good_with_dogs=Yes",
+      "--set",
+      "housetrained=Unknown",
+      "--set",
+      "shots_current:=null",
+      "--set",
+      "good_with_cats=no",
+      "--set",
+      "good_with_children=false",
+    ]);
+    expect(result.code).toBe(0);
+    expect(writes()[0]?.body).toEqual({
+      good_with_dogs: true,
+      housetrained: null,
+      shots_current: null,
+      good_with_cats: false,
+      good_with_children: false,
+    });
+  });
+
+  it("checks listing options and species in a dry run", async () => {
+    routes({
+      "GET /api/pets/custom-fields": () => ({
+        body: petForm({
+          fields: [
+            ...PET_FIELDS,
+            ...["declawed", "good_with_children"].map((key) =>
+              field(key, key, "boolean"),
+            ),
+          ],
+        }),
+      }),
+    });
+    const result = await run(stub.url, [
+      "pets",
+      "update",
+      "DOG-2026-001",
+      "--dry-run",
+      "--set",
+      "declawed=yes",
+      "--set",
+      "good_with_children=maybe",
+    ]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("only available for cats");
+    expect(result.stderr).toContain("good_with_children must be true or false");
+    expect(writes()).toEqual([]);
   });
 
   it("puts --set on top of piped JSON with --file -", async () => {
@@ -897,7 +954,9 @@ describe("dry runs", () => {
 
     expect(table.stdout).toContain("Checked against the Demo Rescue pet form.");
     expect(table.stdout).toMatch(/Size\s+Extra Small/);
-    expect(table.stdout).toMatch(/Good with\s+Kids, First-Time Owners/);
+    expect(table.stdout).toMatch(
+      /Good with \(Deprecated\)\s+Kids, First-Time Owners/,
+    );
     expect(table.stdout).toContain("Nothing was saved.");
     expect(json.json()).toEqual({
       ...MINIMAL_PET,
@@ -1086,7 +1145,7 @@ describe("dry runs", () => {
         `curl --fail-with-body -X PATCH '${stub.url}/api/pets/DOG-2026-001' \\`,
         '  -H "X-API-Key: $PAWPLACER_API_KEY" \\',
         "  -H 'Content-Type: application/json' \\",
-        "  -H 'X-Api-Version: 3.1.0' \\",
+        "  -H 'X-Api-Version: 3.2.0' \\",
         "  -H 'Idempotency-Key: fix-weight' \\",
         `  --data-binary '{\n  "weight": null\n}'\n`,
       ].join("\n"),
@@ -1513,7 +1572,7 @@ describe("login and doctor", () => {
       "ppk_live_saved.secret",
     );
     expect(doctor.stdout).toContain(`pawplacer login (${path})`);
-    expect(doctor.stdout).toMatch(/Server API version\s+3\.1\.0/);
+    expect(doctor.stdout).toMatch(/Server API version\s+3\.2\.0/);
     expect(logout.stdout).toContain("Deleted the saved API key.");
     expect(after.code).toBe(2);
   });
@@ -1589,7 +1648,7 @@ describe("login and doctor", () => {
     expect(result.code).toBe(0);
     expect(result.json()).toMatchObject({
       apiKey: "ppk_live_test.***",
-      apiVersion: "3.1.0",
+      apiVersion: "3.2.0",
       petsVisible: 249,
       rateLimit: { limit: 2000, remaining: 1999 },
       requestId: "req-1",

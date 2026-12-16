@@ -68,7 +68,7 @@ export function useStubServer() {
       } = stub.handler(recorded);
       if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
       res.writeHead(status, {
-        "x-api-version": "3.1.0",
+        "x-api-version": "3.2.0",
         ...(body !== undefined || rawBody !== undefined
           ? { "content-type": "application/json" }
           : {}),
@@ -238,6 +238,7 @@ export const PET_FIELDS: FormField[] = [
   field("hold_until", "Hold until", "date"),
   field("spayed", "Spayed/neutered", "boolean"),
   field("good_with", "Good with", "multi_select", {
+    deprecated: true,
     options: options(
       ["kids", "Kids"],
       ["first_time_owners", "First-Time Owners"],

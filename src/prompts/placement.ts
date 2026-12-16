@@ -127,7 +127,7 @@ async function contact(
       .map((f) =>
         fieldChoice(
           { ...f, required: false },
-          { mode: "create", current: {}, payload, prompts },
+          { kind: "person", mode: "create", current: {}, payload, prompts },
         ),
       ),
     "Add a person field",

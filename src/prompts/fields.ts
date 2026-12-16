@@ -2,6 +2,7 @@ import type { FormField } from "pawplacer-sdk";
 
 import { fieldTitle, isSettable, optionsFor, validDay } from "../forms";
 import type { Choice } from "../labels";
+import { isPetListingField, type RecordKind } from "../records";
 import { splitList } from "../values";
 import { PROMPT_PAGE_SIZE, type PromptAdapter, searchChoice } from "./adapter";
 
@@ -16,6 +17,7 @@ const SKIP = Symbol("skip");
 type Values = Record<string, unknown>;
 
 export interface AskState {
+  kind: RecordKind;
   current: Values;
   mode: "create" | "update";
   payload: Values;
@@ -155,6 +157,19 @@ async function askNumber(field: FormField, state: AskState) {
 
 async function askBoolean(field: FormField, state: AskState) {
   const current = existing(state, field.key);
+  if (state.kind === "pet" && isPetListingField(field.key)) {
+    const answer = await state.prompts.select<string>({
+      message: fieldTitle(field, field.key),
+      default: String(current ?? null),
+      choices: [
+        { name: "Yes", value: "true" },
+        { name: "No", value: "false" },
+        { name: "Unknown", value: "null" },
+      ],
+    });
+    const value = answer === "null" ? null : answer === "true";
+    return value === current ? SKIP : value;
+  }
   const value = await state.prompts.confirm({
     message: fieldTitle(field, field.key),
     default: current === true,

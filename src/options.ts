@@ -196,7 +196,7 @@ export function addWriteOptions(
     )
     .option(
       "--idempotency-key <key>",
-      "The key to rerun an unconfirmed save with; the CLI prints it when a save can't be confirmed",
+      "Reuse a key for the same submission across runs (generated automatically for each write)",
     )
     .option("--dry-run", dryRun)
     .addOption(

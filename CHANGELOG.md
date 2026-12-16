@@ -1,5 +1,11 @@
 # PawPlacer CLI changelog
 
+## [3.2.0]
+
+Read and update individual compatibility and house training answers, current shots and declaw status on enabled pet forms. Use `true`, `false` or `null`. The `good_with` and `bad_with` lists are deprecated for standard answers. They still work for shelter-specific choices. Writing either list replaces the entire list. The new temperament choices are `confident`, `foodMotivated` and `resilient`.
+
+See [listing answers](README.md#listing-answers).
+
 ## [3.1.0] - 2026-12-12
 
 Run `pawplacer pets update DOG-42` and choose **Status** to record an adoption, assign a foster or return a pet to its owner. You can search by name or email, paste an ID or add someone new.
