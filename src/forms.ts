@@ -443,10 +443,23 @@ function payloadProblems(check: Check): string[] {
   });
   if (kind === "pet") problems.push(...petRuleProblems(check));
   if (mode === "create") {
-    const required = [
-      ...requiredKeys(kind),
-      ...schema.fields.filter((field) => field.required).map(({ key }) => key),
-    ];
+    const prescreen = kind === "person" && payload.prescreen === true;
+    if (
+      prescreen &&
+      (payload.application != null ||
+        (payload.status != null && payload.status !== "pending"))
+    )
+      problems.push(
+        "A prescreen must be pending and cannot include an application",
+      );
+    const required = prescreen
+      ? [...requiredKeys(kind), "email"]
+      : [
+          ...requiredKeys(kind),
+          ...schema.fields
+            .filter((field) => field.required)
+            .map(({ key }) => key),
+        ];
     const missing = [...new Set(required)].filter((key) =>
       isEmpty(payload[key]),
     );

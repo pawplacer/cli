@@ -617,7 +617,7 @@ describe("writing", () => {
     const [write] = writes();
     expect(result.code).toBe(0);
     expect(write?.headers["idempotency-key"]).toBe("pet:DOG-1");
-    expect(write?.headers["x-api-version"]).toBe("3.2.0");
+    expect(write?.headers["x-api-version"]).toBe("3.3.0");
     expect(write?.body).toEqual(JSON.parse(petJson({ favorite_toy: "Rope" })));
     expect(result.stdout).toMatch(/Status\s+Available/);
     expect(result.stdout).toMatch(/Favorite toy\s+Rope/);
@@ -1145,7 +1145,7 @@ describe("dry runs", () => {
         `curl --fail-with-body -X PATCH '${stub.url}/api/pets/DOG-2026-001' \\`,
         '  -H "X-API-Key: $PAWPLACER_API_KEY" \\',
         "  -H 'Content-Type: application/json' \\",
-        "  -H 'X-Api-Version: 3.2.0' \\",
+        "  -H 'X-Api-Version: 3.3.0' \\",
         "  -H 'Idempotency-Key: fix-weight' \\",
         `  --data-binary '{\n  "weight": null\n}'\n`,
       ].join("\n"),
@@ -1572,7 +1572,7 @@ describe("login and doctor", () => {
       "ppk_live_saved.secret",
     );
     expect(doctor.stdout).toContain(`pawplacer login (${path})`);
-    expect(doctor.stdout).toMatch(/Server API version\s+3\.2\.0/);
+    expect(doctor.stdout).toMatch(/Server API version\s+3\.3\.0/);
     expect(logout.stdout).toContain("Deleted the saved API key.");
     expect(after.code).toBe(2);
   });
@@ -1648,7 +1648,7 @@ describe("login and doctor", () => {
     expect(result.code).toBe(0);
     expect(result.json()).toMatchObject({
       apiKey: "ppk_live_test.***",
-      apiVersion: "3.2.0",
+      apiVersion: "3.3.0",
       petsVisible: 249,
       rateLimit: { limit: 2000, remaining: 1999 },
       requestId: "req-1",
@@ -2111,6 +2111,53 @@ describe("saved credentials", () => {
 });
 
 describe("drafts", () => {
+  it("creates a pending prescreen without full form answers", async () => {
+    stub.handler = apiHandler;
+    const payload = {
+      type: "adopter",
+      name: "Jane Smith",
+      email: "jane@example.com",
+      prescreen: true,
+    };
+    const checked = await run(stub.url, [
+      "people",
+      "create",
+      "--dry-run",
+      "--data",
+      JSON.stringify(payload),
+    ]);
+    expect(checked.code, checked.stderr).toBe(0);
+    const result = await run(
+      stub.url,
+      ["people", "create", "--data", JSON.stringify(payload)],
+      { tty: true },
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(stub.requests.find(({ method }) => method === "POST")?.body).toEqual(
+      payload,
+    );
+  });
+  it("submits and labels a general foster application from JSON", async () => {
+    stub.handler = apiHandler;
+    const payload = {
+      type: "foster",
+      name: "Jane Smith",
+      email: "jane@example.com",
+      capacity: 2,
+      application: { pet_ids: [] },
+    };
+    const result = await run(
+      stub.url,
+      ["people", "create", "--data", JSON.stringify(payload)],
+      { tty: true },
+    );
+    expect(result.code).toBe(0);
+    expect(stub.requests.find(({ method }) => method === "POST")?.body).toEqual(
+      payload,
+    );
+    expect(result.stdout).toContain("app-1 · general application · submitted");
+  });
+
   it("shows a surrender's pets and an application readably", async () => {
     stub.handler = apiHandler;
 

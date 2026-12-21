@@ -1,5 +1,11 @@
 # PawPlacer CLI changelog
 
+## [3.3.0]
+
+Send `"prescreen": true` in `people create --data` with an adopter, foster or volunteer name and email. Staff can send the full application from that pending profile.
+
+Submit general adoption and foster applications with `people create`. Leave pet IDs blank or send `application.pet_ids` as an empty array. The CLI skips the pet prompt when pet selection is off.
+
 ## [3.2.0]
 
 Read and update individual compatibility and house training answers, current shots and declaw status on enabled pet forms. Use `true`, `false` or `null`. The `good_with` and `bad_with` lists are deprecated for standard answers. They still work for shelter-specific choices. Writing either list replaces the entire list. The new temperament choices are `confident`, `foodMotivated` and `resilient`.

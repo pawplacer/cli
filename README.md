@@ -8,7 +8,7 @@ Work with your PawPlacer pets, people, adoption fees, and contracts from the ter
 npm install -g pawplacer-cli
 ```
 
-CLI 3.2 requires Node.js 22.12 or newer.
+CLI 3.3 requires Node.js 22.12 or newer.
 
 ## Quick start
 
@@ -222,7 +222,11 @@ A surrender that creates Biscuit in the same transaction (`surrender.json`):
 
 To link a pet already in PawPlacer instead, give its `id` from `pawplacer pets list` as `{ "pet_id": "…", "reason": "…" }` in place of a `create` entry.
 
-In a terminal, `people create` prompts for the type's form. For adopters and fosters it asks whether to submit an application; when the form requires terms, it shows the contract and asks whether the applicant accepted it, then asks for the pet IDs, up to the form's limit. Review the person, then edit, export, or save, as with pets.
+In a terminal, `people create` asks whether to submit an adopter or foster application. When the form requires terms, the CLI shows the contract and asks whether the applicant accepted it. Enter pet IDs up to the form's limit or leave them blank for a general application. If pet selection is off, the CLI skips that question and submits a general application.
+
+For a prescreen, run `pawplacer people create --data '{"type":"adopter","name":"Jane Smith","email":"jane@example.com","prescreen":true}'`. This also works for fosters and volunteers. A second prescreen for the same email and role is refused. Staff can choose **Send full application** from the Inbox or pending profile to collect the remaining answers on the same record.
+
+For a general application, include `"application": { "pet_ids": [] }` in the JSON payload. Include `"terms_accepted": true` inside `application` only after the applicant accepts any required terms. Omitting `application` creates only the person.
 
 ## Forms
 
