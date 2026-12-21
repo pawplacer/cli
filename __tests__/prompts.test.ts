@@ -386,6 +386,49 @@ describe("people prompts", () => {
     });
   });
 
+  it.each([true, false])(
+    "submits a general application with pet selection enabled=%s",
+    async (petSelection) => {
+      routes({
+        "GET /api/people/custom-fields": () => ({
+          body: personForm("adopter", {
+            application: {
+              enabled: true,
+              pet_selection_enabled: petSelection,
+              max_pets: 1,
+              terms_required: false,
+              template_id: "tpl-1",
+            },
+          }),
+        }),
+      });
+      const { asked, prompts } = scriptedPrompts({
+        Name: "Jane Smith",
+        Email: "jane@example.com",
+        "Submit this person": true,
+        "PawPlacer pet ID": "",
+      });
+
+      const result = await run(
+        stub.url,
+        ["people", "create", "--type", "adopter"],
+        {
+          interactive: true,
+          prompts,
+        },
+      );
+
+      expect(result.code).toBe(0);
+      expect(
+        asked.some((question) => question.startsWith("input:PawPlacer pet ID")),
+      ).toBe(petSelection);
+      expect(writes()[0]?.body).toMatchObject({
+        status: "pending",
+        application: { pet_ids: [], template_id: "tpl-1" },
+      });
+    },
+  );
+
   it("shows the contract and submits an application once the terms are accepted", async () => {
     const application = {
       enabled: true,

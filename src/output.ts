@@ -166,7 +166,7 @@ function describeApplication(application: Record<string, unknown>): string {
   const petIds = Array.isArray(application.pet_ids) ? application.pet_ids : [];
   return [
     application.id,
-    `pets ${petIds.join(", ")}`,
+    petIds.length ? `pets ${petIds.join(", ")}` : "general application",
     application.terms_accepted === true && "terms accepted",
     application.submitted_at && `submitted ${application.submitted_at}`,
   ]

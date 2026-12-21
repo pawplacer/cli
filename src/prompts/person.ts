@@ -33,16 +33,6 @@ interface PersonPromptDeps {
   stderr: Writable;
 }
 
-function applicationUnavailable(
-  settings: ApplicationFormSettings,
-): string | undefined {
-  if (!settings.enabled) return "isn't accepting applications";
-  if (!settings.pet_selection_enabled) {
-    return "doesn't let applicants choose pets";
-  }
-  return undefined;
-}
-
 async function acceptContract(
   prompts: PromptAdapter,
   type: PersonType,
@@ -76,15 +66,16 @@ async function promptForApplication(
   settings: ApplicationFormSettings,
 ) {
   if (settings.terms_required) await acceptContract(prompts, type, deps);
-  const petIds = splitList(
-    await prompts.input({
-      message:
-        settings.max_pets === 1
-          ? "PawPlacer pet ID"
-          : `PawPlacer pet IDs, comma-separated (up to ${settings.max_pets})`,
-      required: true,
-    }),
-  );
+  const petIds = settings.pet_selection_enabled
+    ? splitList(
+        await prompts.input({
+          message:
+            settings.max_pets === 1
+              ? "PawPlacer pet ID (leave blank for a general application)"
+              : `PawPlacer pet IDs, comma-separated (up to ${settings.max_pets}, leave blank for a general application)`,
+        }),
+      )
+    : [];
   if (petIds.length > settings.max_pets) {
     throw new CliUsageError(
       settings.max_pets === 1
@@ -107,15 +98,16 @@ async function wantsApplication(
 ): Promise<ApplicationFormSettings | undefined> {
   const settings = form.application;
   if (!settings || (type !== "adopter" && type !== "foster")) return undefined;
-  const unavailable = applicationUnavailable(settings);
-  if (unavailable) {
+  if (!settings.enabled) {
     stderr.write(
-      `${chalk.yellow(`Not asking about an application: the ${type} form ${unavailable}.`)}\n`,
+      `${chalk.yellow(`Not asking about an application: the ${type} form isn't accepting applications.`)}\n`,
     );
     return undefined;
   }
   return (await prompts.confirm({
-    message: "Submit this person as an application for specific pets?",
+    message: settings.pet_selection_enabled
+      ? "Submit this person as an application?"
+      : "Submit this person as a general application?",
     default: false,
   }))
     ? settings

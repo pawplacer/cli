@@ -135,6 +135,11 @@ const PERSON: Record<string, KeySpec> = {
   preferred_roles: { value: "list", formless: true, types: ["volunteer"] },
   languages: { value: "list", formless: true, types: ["volunteer"] },
   pets: { value: "list", formless: true, types: ["surrender"] },
+  prescreen: {
+    value: "boolean",
+    formless: true,
+    types: ["adopter", "foster", "volunteer"],
+  },
   application: { value: "text", formless: true, types: ["adopter", "foster"] },
   pet_ids: { value: "list", readOnly: true },
   created_at: readOnly("text"),
