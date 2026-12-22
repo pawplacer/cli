@@ -8,6 +8,7 @@ import {
   resolveApiUrl,
   resolveCredentials,
 } from "./auth";
+import { prepareContactFields } from "./checks";
 import type { ActionContext, GlobalOptions, ResolvedDeps } from "./context";
 import { CliUsageError, FormUnavailableError } from "./errors";
 import {
@@ -15,21 +16,16 @@ import {
   type WriteRequest,
   writeExport,
 } from "./exports";
-import {
-  prepareContactFields,
-  schemaOf,
-  type Schema,
-  typeTextValues,
-} from "./forms";
+import { type Schema, schemaOf, typeTextValues } from "./forms";
 import {
   isStream,
-  LIST_NOUNS,
   type OutputMode,
   type Rendered,
   writeResult,
 } from "./output";
 import type { Payload } from "./payload";
 import { isBuiltIn, type RecordKind, systemKeys } from "./records";
+import { LIST_NOUNS } from "./render";
 import { plural } from "./values";
 
 const SAMPLE_DATA_NOTICE =
@@ -42,6 +38,7 @@ export interface Shape {
   schema?: Schema;
 }
 
+/** Like `Promise.all`, but when both fail the first one's error wins. */
 export async function together<A, B>(
   first: Promise<A>,
   second: Promise<B>,
@@ -190,7 +187,7 @@ export async function recordShape(
     ]),
   ];
   const unknown = (output.fields ?? []).filter((field) => {
-    const key = field.split(".")[0] ?? field;
+    const key = field.split(".")[0];
     return !isBuiltIn(kind, key) && !schema.byKey.has(key);
   });
   if (unknown.length) {
@@ -207,13 +204,10 @@ export async function payloadShape<F extends Form>(
   payload: Payload,
   { dryRun = false, load }: { dryRun?: boolean; load: () => Promise<F> },
 ): Promise<{ form?: F; shape: Shape }> {
-  await prepareContactFields(
-    context.client,
-    kind,
-    payload.body,
-    payload.textKeys,
+  await prepareContactFields(context.client, kind, payload.body, {
     dryRun,
-  );
+    textKeys: payload.textKeys,
+  });
   let form: F | undefined;
   const shape = await recordShape(
     context,

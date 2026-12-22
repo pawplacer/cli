@@ -1,4 +1,4 @@
-import { PLACEMENT_FIELDS, type PersonForm, type PetForm } from "pawplacer-sdk";
+import { type PersonForm, type PetForm, PLACEMENT_FIELDS } from "pawplacer-sdk";
 
 import type { ActionContext } from "./context";
 import { CancelledError } from "./errors";
@@ -9,10 +9,11 @@ import {
   exportText,
 } from "./exports";
 import { formName, schemaOf } from "./forms";
-import { type Rendered, renderRecord } from "./output";
+import type { Rendered } from "./output";
 import { promptForPersonChanges } from "./prompts/person";
 import { promptForPetChanges } from "./prompts/pet";
 import { promptPlacement } from "./prompts/placement";
+import { renderRecord } from "./render";
 import { isRecord } from "./values";
 
 type Values = Record<string, unknown>;

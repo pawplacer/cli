@@ -1,7 +1,8 @@
 import { PLACEMENT_FIELDS } from "pawplacer-sdk";
+
 import { CliUsageError } from "./errors";
 import { isListKey, normalizePayload, type RecordKind } from "./records";
-import { isRecord, splitList } from "./values";
+import { errorMessage, isRecord, splitList } from "./values";
 
 export interface PayloadOptions {
   data?: string;
@@ -32,8 +33,9 @@ function parseJsonObject(
   try {
     parsed = JSON.parse(source);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Invalid JSON";
-    throw new CliUsageError(`${label} must contain valid JSON: ${message}.`);
+    throw new CliUsageError(
+      `${label} must contain valid JSON: ${errorMessage(error)}.`,
+    );
   }
   if (!isRecord(parsed)) {
     throw new CliUsageError(`${label} must be a JSON object.`);
@@ -48,9 +50,7 @@ async function readFileText(path: string, deps: PayloadDeps): Promise<string> {
     if (isRecord(error) && error.code === "ENOENT") {
       throw new CliUsageError(`Can't read ${path}: no such file.`);
     }
-    throw new CliUsageError(
-      `Can't read ${path}: ${error instanceof Error ? error.message : String(error)}.`,
-    );
+    throw new CliUsageError(`Can't read ${path}: ${errorMessage(error)}.`);
   }
 }
 

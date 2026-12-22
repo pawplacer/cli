@@ -74,7 +74,7 @@ async function askSelect(field: FormField, state: AskState) {
   const current = existing(state, field.key);
   if (!choices.length) return askText(field, state);
   if (state.mode === "create" && field.required && choices.length === 1) {
-    return choices[0]?.value;
+    return choices[0].value;
   }
   const value = await searchChoice(state.prompts, {
     message: fieldTitle(field, field.key),

@@ -36,7 +36,7 @@ const files = Object.fromEntries(
 );
 
 const commands = blocks("bash")
-  .flatMap(({ code }) => code.split("\n"))
+  .flatMap(({ code }) => code.replace(/ \\\n\s*/g, " ").split("\n"))
   .map((line) => line.trim())
   .filter((line) => /^(cat \S+ \| )?pawplacer /.test(line))
   .filter((line) => !/^pawplacer (login|logout|guide)/.test(line))

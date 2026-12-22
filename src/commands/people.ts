@@ -8,17 +8,12 @@ import {
   type PersonType,
 } from "pawplacer-sdk";
 
+import { checkAgainstForm, requireCore } from "../checks";
 import type { ActionContext, ResolvedDeps } from "../context";
 import { type Draft, rehearseDraft, reviewDraft } from "../draft";
 import { CliUsageError } from "../errors";
 import { writeExport } from "../exports";
-import {
-  checkAgainstForm,
-  formName,
-  requireCore,
-  schemaOf,
-  storedValues,
-} from "../forms";
+import { formName, schemaOf, storedValues } from "../forms";
 import {
   addListOptions,
   addWriteOptions,
@@ -33,7 +28,6 @@ import {
 import type { Records, Rendered } from "../output";
 import { type Payload, promptsForPayload, readPayload } from "../payload";
 import { promptForPersonCreate } from "../prompts/person";
-import { isRecord } from "../values";
 import {
   action,
   exportOffline,
@@ -44,6 +38,7 @@ import {
   together,
 } from "../run";
 import { saveWithRetry } from "../save";
+import { isRecord } from "../values";
 
 interface PersonListOptions extends PageOptions {
   status?: PersonListParams["status"];
@@ -136,11 +131,11 @@ async function createPerson(
       type: options.type,
     });
     const draft: Draft = { kind: "person", ...answers };
-    const drafts = { apiUrl, deps, idempotencyKey };
+    const draftContext = { apiUrl, deps, idempotencyKey };
     if (options.dryRun || options.export) {
-      return rehearseDraft(drafts, draft, options.export);
+      return rehearseDraft(draftContext, draft, options.export);
     }
-    await reviewDraft(drafts, draft);
+    await reviewDraft(draftContext, draft);
     body = draft.payload;
     shape = { schema: schemaOf([draft.form]) };
   } else {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -24,27 +25,21 @@ export function credentialsPath(env: NodeJS.ProcessEnv): string {
   return join(configHome, "pawplacer", "credentials.json");
 }
 
+const savedText = (value: unknown) =>
+  typeof value === "string" ? optionalString(value) : undefined;
+
 export async function readCredentials(
   path: string,
 ): Promise<SavedCredentials | undefined> {
-  const contents = await readFile(path, "utf8").catch(() => undefined);
-  if (contents === undefined) return undefined;
+  let saved: unknown;
   try {
-    const value: unknown = JSON.parse(contents);
-    if (!isRecord(value)) return undefined;
-    const apiKey =
-      typeof value.apiKey === "string"
-        ? optionalString(value.apiKey)
-        : undefined;
-    if (!apiKey) return undefined;
-    const apiUrl =
-      typeof value.apiUrl === "string"
-        ? optionalString(value.apiUrl)
-        : undefined;
-    return apiUrl ? { apiKey, apiUrl } : { apiKey };
+    saved = JSON.parse(await readFile(path, "utf8"));
   } catch {
     return undefined;
   }
+  if (!isRecord(saved)) return undefined;
+  const apiKey = savedText(saved.apiKey);
+  return apiKey ? { apiKey, apiUrl: savedText(saved.apiUrl) } : undefined;
 }
 
 export async function readableByOthers(path: string): Promise<boolean> {
@@ -73,8 +68,7 @@ export async function saveCredentials(
 }
 
 export async function removeCredentials(path: string): Promise<boolean> {
-  const existed =
-    (await readFile(path, "utf8").catch(() => undefined)) !== undefined;
+  const existed = existsSync(path);
   await rm(path, { force: true });
   return existed;
 }

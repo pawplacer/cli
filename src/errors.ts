@@ -9,7 +9,7 @@ import {
   PawPlacerStaleUpdateError,
 } from "pawplacer-sdk";
 
-import { shellQuote } from "./values";
+import { errorMessage, shellQuote } from "./values";
 
 export class CliUsageError extends Error {
   name = "CliUsageError";
@@ -142,7 +142,7 @@ function describe(error: unknown, apiUrl?: string): string[] {
   if (error instanceof PawPlacerConnectionError) {
     return formatConnectionError(error, apiUrl);
   }
-  return [chalk.red(error instanceof Error ? error.message : String(error))];
+  return [chalk.red(errorMessage(error))];
 }
 
 export function formatError(
@@ -180,7 +180,7 @@ export function errorJson(error: unknown): Record<string, unknown> {
   if (!(error instanceof PawPlacerError)) {
     return {
       code: "error",
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
       retryable: false,
     };
   }
