@@ -1,5 +1,4 @@
 import {
-  PLACEMENT_FIELDS,
   PERSON_STATUSES,
   PERSON_TYPES,
   PET_AGE_CATEGORIES,
@@ -9,6 +8,7 @@ import {
   PET_SIZES,
   PET_SPECIES,
   type PersonType,
+  PLACEMENT_FIELDS,
 } from "pawplacer-sdk";
 
 import { isRecord } from "./values";

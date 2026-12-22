@@ -1,15 +1,15 @@
 import {
-  type PlacementField,
-  placementContactErrors,
   type PawPlacerClient,
   PERSON_TYPES,
-  type PetForm,
   type PersonType,
+  type PetForm,
+  type PlacementField,
+  placementContactErrors,
 } from "pawplacer-sdk";
 
-import { UUID } from "../values";
 import { placementField, validDay } from "../forms";
 import { choicesFrom, humanize } from "../labels";
+import { UUID } from "../values";
 import type { PromptAdapter } from "./adapter";
 import { fieldChoice, promptForFields } from "./fields";
 
@@ -142,10 +142,7 @@ export async function promptPlacement(
   payload: Values,
 ) {
   if (!client || !payload.status) return;
-  const field = placementField(
-    form.fields.find((f) => f.key === "status"),
-    payload.status,
-  );
+  const field = placementField(form, payload.status);
   if (!field) return;
   const action = await prompts.select({
     message: humanize(field),

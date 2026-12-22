@@ -151,7 +151,7 @@ export function repeatableChoice(
   description: string,
   values: readonly string[],
 ): Option {
-  const parse = choiceParser(values, flags.split(" ")[0] ?? flags);
+  const parse = choiceParser(values, flags.split(" ")[0]);
   return new Option(flags, `${description}; repeat it for any of several`)
     .choices(values)
     .argParser((value: string, previous: string[] = []) => [

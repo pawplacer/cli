@@ -22,6 +22,8 @@ pawplacer pets get DOG-2026-001
 pawplacer guide
 ```
 
+The [examples](./examples/README.md) have commands you can copy to export pets, add a litter, and record an adoption.
+
 In this README, `DOG-2026-001` is the `custom_id` of Max, the dog that [`max.json`](#create) creates. `favorite_toy` stands in for one of your workspace's own fields: replace it with a key from `pawplacer pets form`.
 
 ## Public adoption pages
@@ -69,7 +71,8 @@ Give a payload as JSON, as `--set` assignments, or both:
 
 ```bash
 pawplacer pets create --file max.json
-pawplacer pets create --set name=Max --set species=dog --set sex=male --set age_category=young --set status=available
+pawplacer pets create --set name=Max --set species=dog --set sex=male \
+  --set age_category=young --set status=available
 cat max.json | pawplacer pets create
 ```
 
@@ -113,9 +116,14 @@ pawplacer pets update DOG-42 --set shots_current:=null --dry-run
 Run `pawplacer pets update DOG-42` and choose **Status**. Search for someone by name or email, paste their ID or enter a new contact. In a script, pass the same details with `--set`.
 
 ```bash
-pawplacer pets update DOG-42 --set status=adopted --set adopter.name="Kai Lee" --set adopter.email=kai@example.org --set outcome_date=2026-11-01
-pawplacer pets update CAT-12 --set status=fostered --set foster.id=74210a65-ae78-4ab2-b48a-3a4ec68a812f --set foster_start_date=2026-11-01
-pawplacer pets update DOG-73 --set status=returned_to_owner --set reclaim_owner.name="Sam Lee" --set reclaim_owner.phone=415-555-0138 --set outcome_date=2026-11-02
+pawplacer pets update DOG-42 --set status=adopted \
+  --set adopter.name="Kai Lee" --set adopter.email=kai@example.org
+
+pawplacer pets update CAT-12 --set status=fostered \
+  --set foster.id=74210a65-ae78-4ab2-b48a-3a4ec68a812f
+
+pawplacer pets update DOG-73 --set status=returned_to_owner \
+  --set reclaim_owner.name="Sam Lee" --set reclaim_owner.phone=415-555-0138
 ```
 
 **Adoption.** A name and valid email are required. Find a pending or active adopter with `pawplacer people list --type adopter --search Kai` and pass `--set adopter.id=UUID` to use their saved details. Sending a name creates a new person, even if the email matches. PawPlacer ends active foster care, takes the pet off public listings and records no payment. Handle checkout, date corrections and adoption returns in PawPlacer.
@@ -135,7 +143,6 @@ The same fields work on `pets create` and inside a surrender's `pets[].create`. 
 ```bash
 pawplacer pets get DOG-2026-001 -o json | jq '.description = "Loves long walks"' | pawplacer pets update DOG-2026-001
 pawplacer pets update DOG-2026-001 --set spayed=true --set favorite_toy=Rope --set weight:=null
-pawplacer pets update DOG-2026-001 --set description="New bio" --expected-updated-at "$(pawplacer pets get DOG-2026-001 -o json | jq -r .updated_at)"
 ```
 
 If the pet changed, nothing is saved and the CLI prints its current `updated_at`. `status_change_notes` is saved only with a status change in the same update, and `hold_until` only while the status is Hold or Stray. When an update has `birthday`, it ignores `age_years` and `age_months`. `age_category` follows `birthday`: while a pet has one, change the birthday instead, or clear it in the same update.
@@ -224,7 +231,14 @@ To link a pet already in PawPlacer instead, give its `id` from `pawplacer pets l
 
 In a terminal, `people create` asks whether to submit an adopter or foster application. When the form requires terms, the CLI shows the contract and asks whether the applicant accepted it. Enter pet IDs up to the form's limit or leave them blank for a general application. If pet selection is off, the CLI skips that question and submits a general application.
 
-For a prescreen, run `pawplacer people create --data '{"type":"adopter","name":"Jane Smith","email":"jane@example.com","prescreen":true}'`. This also works for fosters and volunteers. A second prescreen for the same email and role is refused. Staff can choose **Send full application** from the Inbox or pending profile to collect the remaining answers on the same record.
+For a short prescreen, send a name and email:
+
+```bash
+pawplacer people create --type adopter --set name="Jane Smith" \
+  --set email=jane@example.com --set prescreen=true
+```
+
+This also works for fosters and volunteers. A second prescreen for the same email and role is refused. Staff can choose **Send full application** from the Inbox or pending profile to collect the remaining answers on the same record.
 
 For a general application, include `"application": { "pet_ids": [] }` in the JSON payload. Include `"terms_accepted": true` inside `application` only after the applicant accepts any required terms. Omitting `application` creates only the person.
 
@@ -327,7 +341,7 @@ npm ci
 npm run check
 ```
 
-`npm run check` lints, checks formatting, typechecks, runs the tests, and builds. The tests run the CLI against a local HTTP server with the real SDK, run every command in this README and in `--help`, and typecheck the `--export typescript` output against the SDK's types. `npm run format` applies the formatter.
+`npm run check` lints, checks formatting, typechecks, runs the tests, and builds. The tests run the CLI against a local HTTP server with the real SDK, run every command in this README and in `--help` and the [examples](./examples/README.md), and typecheck the `--export typescript` output against the SDK's types. `npm run format` applies the formatter.
 
 ## Support
 

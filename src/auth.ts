@@ -104,10 +104,10 @@ export async function resolveCredentials(
   deps: ResolvedDeps,
 ): Promise<Credentials> {
   const flagKey = optionalString(globals.apiKey);
-  const envKey = optionalString(deps.env.PAWPLACER_API_KEY);
-  if (flagKey || envKey) {
+  const apiKey = flagKey ?? optionalString(deps.env.PAWPLACER_API_KEY);
+  if (apiKey) {
     return {
-      apiKey: (flagKey ?? envKey) as string,
+      apiKey,
       apiKeySource: flagKey ? "--api-key" : "PAWPLACER_API_KEY",
       apiUrl: resolveApiUrl(globals, deps.env),
     };

@@ -9,6 +9,7 @@ import {
 import type { ActionContext, ApiKeySource } from "./context";
 import { credentialsPath, maskedKey } from "./credentials";
 import type { DoctorReport, Rendered } from "./output";
+import { errorMessage } from "./values";
 import { CLI_VERSION } from "./version";
 
 const KEY_SOURCES: Record<ApiKeySource, string> = {
@@ -48,7 +49,7 @@ export async function doctor({
   } catch (error) {
     const report: DoctorReport = {
       ...basics,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
       petsVisible: 0,
       responseTimeMs: Date.now() - started,
       sampleData: false,
@@ -64,7 +65,7 @@ export async function doctor({
       formRequestId: responseMeta(form)?.requestId,
     }),
     (error: unknown) => ({
-      formError: error instanceof Error ? error.message : String(error),
+      formError: errorMessage(error),
       formRequestId:
         error instanceof PawPlacerError ? error.requestId : undefined,
     }),

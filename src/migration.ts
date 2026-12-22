@@ -45,7 +45,7 @@ const GLOBAL_VALUE_OPTIONS = new Set([
 function commandPath(argv: string[]): string[] {
   const path: string[] = [];
   for (let index = 0; index < argv.length && path.length < 2; index += 1) {
-    const arg = argv[index] ?? "";
+    const arg = argv[index];
     if (GLOBAL_VALUE_OPTIONS.has(arg)) index += 1;
     else if (!arg.startsWith("-")) path.push(arg);
   }
@@ -73,9 +73,7 @@ function removedUsageHint(argv: string[]): string | undefined {
       ? JSON_PAYLOAD_HINT
       : JSON_OUTPUT_HINT;
   }
-  return argv
-    .map((arg) => REMOVED_FLAGS[arg.split("=")[0] ?? ""])
-    .find(Boolean);
+  return argv.map((arg) => REMOVED_FLAGS[arg.split("=")[0]]).find(Boolean);
 }
 
 export function assertNoRemovedUsage(argv: string[]): void {

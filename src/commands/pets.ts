@@ -9,17 +9,11 @@ import {
   type PetListParams,
 } from "pawplacer-sdk";
 
+import { checkAgainstForm, requireCore } from "../checks";
 import type { ActionContext, ResolvedDeps } from "../context";
 import { type Draft, rehearseDraft, reviewDraft } from "../draft";
 import { writeExport } from "../exports";
-import {
-  changesFor,
-  checkAgainstForm,
-  formName,
-  requireCore,
-  schemaOf,
-  storedValues,
-} from "../forms";
+import { changesFor, formName, schemaOf, storedValues } from "../forms";
 import {
   addListOptions,
   addWriteOptions,
@@ -139,11 +133,11 @@ async function createPet(
   let shape: Shape;
   if (!payload) {
     const draft = await petDraft(deps, () => client.pets.getForm(), client);
-    const drafts = { apiUrl, deps, idempotencyKey, client };
+    const draftContext = { apiUrl, deps, idempotencyKey, client };
     if (options.dryRun || options.export) {
-      return rehearseDraft(drafts, draft, options.export);
+      return rehearseDraft(draftContext, draft, options.export);
     }
-    await reviewDraft(drafts, draft);
+    await reviewDraft(draftContext, draft);
     body = draft.payload;
     shape = { schema: schemaOf([draft.form]) };
   } else {
